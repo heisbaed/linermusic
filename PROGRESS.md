@@ -340,3 +340,15 @@ Limits retained honestly:
 - Remote sources can still be removed, restricted, rate-limited or unreachable. Recovery is bounded; no promise of universal source availability or reproduction of every historical crash.
 - Full every-screen visual acceptance, interrupted offline-download testing and the Android installer permission-return path were not rerun during this final pass. Existing code for those flows is included; do not infer a new end-to-end check from an APK build.
 - Publication result is recorded below after GitHub and Hosting complete.
+
+### Publication completed - 29 November 2026
+
+- Reviewed source pushed to `codex/release-0.1.20`; the source snapshot uses the current remote-master ancestry. Small landing brand images are normal Git blobs because this public fork rejected new LFS uploads. No broken new LFS pointers were pushed.
+- Public release: https://github.com/heisbaed/linermusic/releases/tag/v0.1.20
+- Live download page and dashboard Hosting build deployed: https://cinemusic.web.app/download
+- Live Mobile and TV OTA feeds both return version 0.1.20 / code 23 and exactly match the final platform manifests.
+- Both public APK download URLs return HTTP 200 with the expected byte lengths. GitHub's independently computed uploaded SHA-256 digests match the local files and both live update feeds; no second full APK download was needed.
+- Mobile SHA-256: 239e5c893b42be74e1d480916793383b5dd20641075c2976e000781aab973874
+- TV SHA-256: 9e4986d27beaa180735a299d421c72fc099be458a4c7f59c718ceae4604f6715
+- Final local-selection check on TV changed to the requested Adenuga immediately, reached playing state and observed narration start/finish while music position advanced. Samsung installed cached-narration check passed independently of Connect ownership.
+- Updated production packages are installed on the connected phone and TV. The older separate Lab installations were not replaced.
