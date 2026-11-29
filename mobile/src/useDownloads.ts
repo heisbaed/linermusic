@@ -1,107 +1,125 @@
 import { useEffect, useRef, useState } from 'react';
 import { isAndroid, readDownloads, readDownloadJobs, subscribe, configureDownloads } from './native';
+import { isOnline } from './network';
 import type { DownloadJob, Preferences } from './AppContext';
 import type { Song } from './types';
+import { trackEvent } from './analytics';
 
-const MAX_RETRY_ATTEMPTS = 3;
-const INITIAL_RETRY_DELAY = 30_000; // 30 seconds
-const MAX_RETRY_DELAY = 5 * 60 * 1000; // 5 minutes
+const TRACKED_DOWNLOADS_KEY = 'cine-signal-downloads-v1';
+
+function readTrackedDownloadIds(): Set<string> | null {
+  try {
+    const raw = window.localStorage.getItem(TRACKED_DOWNLOADS_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.filter(id => typeof id === 'string')) : null;
+  } catch { return null; }
+}
+
+function writeTrackedDownloadIds(ids: string[]): void {
+  try { window.localStorage.setItem(TRACKED_DOWNLOADS_KEY, JSON.stringify(ids.slice(-500))); } catch { /* offline storage must not break tracking */ }
+}
 
 function jobsFrom(value: unknown): DownloadJob[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(item => {
     const song = item?.track || item?.song;
-    if (!song?.id || !['queued', 'downloading', 'paused', 'failed'].includes(item.status)) return [];
-    return [{ id: song.id, song, status: item.status, progress: Number(item.progress) || 0, error: item.error } as DownloadJob];
+    return song?.id && ['queued', 'downloading', 'paused', 'failed'].includes(item.status)
+      ? [{ id: song.id, song, status: item.status, progress: Number(item.progress) || 0, error: item.error, bytes: Number(item.bytes) || 0, totalBytes: Number(item.totalBytes) || 0, bytesPerSecond: Number(item.bytesPerSecond) || 0 } as DownloadJob] : [];
   });
 }
 
-export function useDownloads(prefs: Preferences, toast: (message: string) => void) {
-  const [downloads, setDownloads] = useState<Song[]>(readDownloads);
-  const [jobs, setJobs] = useState<DownloadJob[]>(() => jobsFrom(readDownloadJobs()));
-  const current = useRef({ downloads, jobs, prefs, toast });
-  current.current = { downloads, jobs, prefs, toast };
-  const retryTimeouts = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const retryCounts = useRef<Map<string, number>>(new Map());
-
-  function refreshDownloads() { setDownloads(readDownloads()); setJobs(jobsFrom(readDownloadJobs())); }
-  useEffect(() => configureDownloads(prefs.wifiOnly), [prefs.wifiOnly]);
-  useEffect(() => subscribe(event => {
-    if (event.type === 'downloads') {
-      const complete = Array.isArray(event.data.items) ? event.data.items as Song[] : readDownloads();
-      const newDownload = complete.find(song => !current.current.downloads.some(item => item.id === song.id));
-      setDownloads(complete);
-      setJobs(items => items.filter(item => !complete.some(song => song.id === item.id)));
-      if (newDownload) current.current.toast(`${newDownload.title} is ready to play offline in Cine music.`);
+/** Native service owns the persistent queue. UI navigation must never own a transfer. */
+export function useDownloads(prefs: Preferences, toast: (message: string) => void, disabled = false) {
+  const [downloads, setDownloads] = useState<Song[]>(() => disabled ? [] : readDownloads());
+  const [jobs, setJobs] = useState<DownloadJob[]>(() => disabled ? [] : jobsFrom(readDownloadJobs()));
+  const current = useRef({ downloads, jobs, prefs, toast, disabled });
+  current.current = { downloads, jobs, prefs, toast, disabled };
+  function reconcileDownloads(complete: Song[], notify: boolean) {
+    const known = readTrackedDownloadIds();
+    const fresh = known ? complete.filter(song => !known.has(song.id)) : [];
+    current.current.downloads = complete;
+    setDownloads(complete);
+    setJobs(items => items.filter(item => !complete.some(song => song.id === item.id)));
+    if (fresh.length) {
+      for (let index = 0; index < fresh.length; index++) trackEvent('download_complete', { path: 'downloads' });
+      if (notify && fresh.length === 1) current.current.toast(`${fresh[0].title} is ready to play offline in Cine music.`);
     }
-    if (event.type === 'downloadJobs') setJobs(jobsFrom(event.data.items));
-    if (event.type === 'downloadProgress') {
-      const id = String(event.data.id);
-      if (event.data.track) {
-        const updates = jobsFrom([{ ...event.data, status: event.data.status || 'downloading' }]);
-        if (updates[0]) setJobs(items => [...items.filter(item => item.id !== id), updates[0]]);
-      } else setJobs(items => items.map(item => item.id === id ? { ...item, progress: Number(event.data.progress), status: 'downloading' } : item));
-      if (Number(event.data.progress) === 100) refreshDownloads();
-    }
-    if (event.type === 'downloadError') {
-      const id = String(event.data.id), error = String(event.data.message || 'Download failed. Check your connection and try again.');
-      setJobs(items => items.map(item => item.id === id ? { ...item, status: 'failed', error } : item));
-      current.current.toast(error);
-      // Schedule auto-retry for failed downloads
-      scheduleRetry(id);
-    }
-  }), []);
-
-  function scheduleRetry(id: string) {
-    const count = retryCounts.current.get(id) || 0;
-    if (count >= MAX_RETRY_ATTEMPTS) {
-      retryCounts.current.delete(id);
-      return;
-    }
-    const delay = Math.min(INITIAL_RETRY_DELAY * Math.pow(2, count), MAX_RETRY_DELAY);
-    const timeout = setTimeout(() => {
-      retryCounts.current.set(id, count + 1);
-      const job = current.current.jobs.find(j => j.id === id);
-      if (job && navigator.onLine) {
-        if (current.current.prefs.wifiOnly && !window.CineAndroid?.isWifiConnected()) {
-          // Re-schedule for later if Wi-Fi only and not on Wi-Fi
-          scheduleRetry(id);
-          return;
-        }
-        current.current.toast(`Retrying download for ${job.song.title}...`);
-        window.CineAndroid!.download(JSON.stringify(job.song));
+    writeTrackedDownloadIds(complete.map(song => song.id));
+  }
+  function refreshDownloads() {
+    if (current.current.disabled) { setDownloads([]); setJobs([]); return; }
+    reconcileDownloads(readDownloads(), false);
+    setJobs(jobsFrom(readDownloadJobs()));
+  }
+  useEffect(() => { if (!disabled) configureDownloads(prefs.wifiOnly); }, [prefs.wifiOnly, disabled]);
+  useEffect(() => {
+    if (disabled) { setDownloads([]); setJobs([]); return; }
+    reconcileDownloads(readDownloads(), false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reconcileDownloads(readDownloads(), true);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [disabled]);
+  useEffect(() => {
+    if (disabled) { setDownloads([]); setJobs([]); return; }
+    return subscribe(event => {
+      if (event.type === 'downloads') {
+        reconcileDownloads(Array.isArray(event.data.items) ? event.data.items as Song[] : readDownloads(), true);
       }
-    }, delay);
-    retryTimeouts.current.set(id, timeout);
-  }
-
-  function clearRetry(id: string) {
-    const timeout = retryTimeouts.current.get(id);
-    if (timeout) { clearTimeout(timeout); retryTimeouts.current.delete(id); }
-    retryCounts.current.delete(id);
-  }
-
+      if (event.type === 'downloadJobs') { const next = jobsFrom(event.data.items); current.current.jobs = next; setJobs(next); }
+      if (event.type === 'downloadProgress') {
+        const next = jobsFrom([event.data])[0];
+        const jobs = current.current.jobs.filter(job => job.id !== event.data.id);
+        if (next) {
+          const index = current.current.jobs.findIndex(job => job.id === next.id);
+          jobs.splice(index < 0 ? jobs.length : index, 0, next);
+        }
+        current.current.jobs = jobs; setJobs(jobs);
+      }
+      if (event.type === 'downloadError') { trackEvent('download_failed', { path: 'downloads', label: 'native' }); current.current.toast(String(event.data.message || 'Download failed. Retry from Downloads.')); }
+    });
+  }, [disabled]);
   function download(song: Song) {
+    if (current.current.disabled) return;
     if (!isAndroid) { toast('Protected offline downloads are available in the Android app.'); return; }
     if (current.current.downloads.some(item => item.id === song.id)) { toast('This song is already ready offline.'); return; }
     const existing = current.current.jobs.find(item => item.id === song.id);
     if (existing && existing.status !== 'failed') { toast(existing.status === 'paused' ? 'Resume this download from Library > Downloads.' : 'This song is already in the download queue.'); return; }
-    clearRetry(song.id);
-    try {
-      if (!navigator.onLine) throw new Error('Connect to the internet to download this song.');
-      if (current.current.prefs.wifiOnly && !window.CineAndroid?.isWifiConnected()) throw new Error('Downloads are set to Wi-Fi only. Connect to Wi-Fi or change Downloads & Storage in Settings.');
-      setJobs(items => [...items.filter(item => item.id !== song.id), { id: song.id, song, status: 'queued', progress: 0 }]);
-      window.CineAndroid!.download(JSON.stringify(song));
-      toast('Added to downloads. Songs stay encrypted inside Cine music.');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'The download could not be started.';
-      setJobs(items => items.filter(item => item.id !== song.id)); toast(message);
-    }
+    if (!isOnline()) { toast('Connect to the internet to download this song.'); return; }
+    if (current.current.prefs.wifiOnly && !window.CineAndroid?.isWifiConnected()) { toast('Downloads are set to Wi-Fi only.'); return; }
+    const next: DownloadJob[] = [...current.current.jobs.filter(item => item.id !== song.id), { id: song.id, song, status: 'queued', progress: 0 }];
+    current.current.jobs = next; setJobs(next);
+    try { window.CineAndroid!.download(JSON.stringify({...song,downloadQuality:current.current.prefs.audioQuality})); trackEvent('download_start', { path: 'downloads', label: 'single' }); }
+    catch (error) { trackEvent('download_failed', { path: 'downloads', label: 'queue' }); refreshDownloads(); toast(error instanceof Error ? error.message : 'Download could not start.'); }
   }
   function removeDownload(id: string) {
-    clearRetry(id);
-    try { window.CineAndroid?.cancelDownload?.(id); window.CineAndroid?.removeDownload(id); refreshDownloads(); toast('Local download removed. Favorites and playlists are unchanged.'); }
+    if (current.current.disabled) return;
+    try { window.CineAndroid?.cancelDownload?.(id); window.CineAndroid?.removeDownload(id); refreshDownloads(); toast('Local download removed.'); }
     catch { toast('The download could not be removed. Try again.'); }
   }
-  return { downloads, jobs, download, removeDownload, refreshDownloads };
+  async function downloadMany(songs: Song[]) {
+    if (current.current.disabled) return;
+    const native = window.CineAndroid;
+    if (!native) { toast('Protected downloads require the Android app.'); return; }
+    if (!isOnline()) { toast('Connect to the internet to download songs.'); return; }
+    if (current.current.prefs.wifiOnly && !native.isWifiConnected()) { toast('Connect to Wi-Fi to start downloads.'); return; }
+    const pending = [...new Map(songs.map(song => [song.id, song])).values()].filter(song =>
+      !current.current.downloads.some(item => item.id === song.id)
+      && !current.current.jobs.some(job => job.id === song.id && job.status !== 'failed'));
+    for (let at = 0; at < pending.length; at += 20) {
+      const batch = pending.slice(at, at + 20);
+      current.current.jobs = [...current.current.jobs.filter(job => !batch.some(song => song.id === job.id)), ...batch.map(song => ({ id: song.id, song, status: 'queued' as const, progress: 0 }))];
+      setJobs(current.current.jobs);
+      await new Promise(resolve => setTimeout(resolve, 16));
+      try {
+        const requests=batch.map(song=>({...song,downloadQuality:current.current.prefs.audioQuality}));
+        if (native.downloadMany) native.downloadMany(JSON.stringify(requests));
+        else for (const song of requests) native.download(JSON.stringify(song));
+      } catch { refreshDownloads(); toast('Some songs could not be queued. Retry from Downloads.'); return; }
+    }
+    if (pending.length) { trackEvent('download_start', { path: 'downloads', label: `batch ${pending.length}` }); toast(`${pending.length} songs submitted to the download queue.`); }
+  }
+  return { downloads: disabled ? [] : downloads, jobs: disabled ? [] : jobs, download, downloadMany, removeDownload, refreshDownloads };
 }

@@ -1,4 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/cine_midnight" />
-    <item android:drawable="@drawable/ic_cine_splash" android:gravity="center" />
+    <item android:drawable="@color/cine_startup_background" />
+    <item android:drawable="@drawable/cine_brand_static" android:gravity="center" android:width="180dp" android:height="180dp" />
+    <item android:drawable="@drawable/cine_osborne_branding_text" android:gravity="bottom|center_horizontal" android:bottom="12dp" android:width="240dp" android:height="80dp" />
 </layer-list>

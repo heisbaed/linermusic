@@ -18,24 +18,39 @@ final class StreamResolver {
     private static final String[][] PROFILES = {
         // Supported upstream visionOS context; unlike web clients these return direct audio.
         {"VISIONOS", "1.02", "101", "https://www.youtube.com", SESSION_AGENT},
-        {"VISIONOS", "1.04", "101", "https://music.youtube.com", "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; en_US)"},
-        {"ANDROID_VR", "1.65.10", "28", "https://www.youtube.com", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"}
+        // Independent public audio fallback. Do not retry obsolete VR contexts
+        // or fabricate newer client versions when the first source is unavailable.
+        {"IOS_PRODUCER", "0.147.945", "92", "https://www.youtube.com", "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"}
     };
     private static volatile VisitorSession session;
+    private static volatile String[] preferredProfile;
     private static final Map<String, CachedStream> streams = new LinkedHashMap<>(8, .75f, true);
+    private static final Map<String, CachedStream> recovered = new LinkedHashMap<>(8,.75f,true);
+    private static final Map<String,List<String>> alternatives = new LinkedHashMap<>(16,.75f,true);
     private static final class CachedStream {
-        final String url;
+        final String url,sourceId;
         final long deadline;
-        CachedStream(String url, long remainingMs) { this.url = url; this.deadline = System.nanoTime() + remainingMs * 1_000_000; }
+        CachedStream(String url, long remainingMs,String sourceId) { this.url = url;this.sourceId=sourceId; this.deadline = System.nanoTime() + remainingMs * 1_000_000; }
     }
-    static synchronized void invalidate(String videoId) { streams.remove(videoId); }
-    private static synchronized String cachedStream(String videoId) {
-        CachedStream stream = streams.get(videoId);
+    static synchronized void invalidate(String videoId) {
+        Set<String> failedSources=new HashSet<>();for(Map.Entry<String,CachedStream> e:recovered.entrySet())if(e.getKey().equals(videoId)||e.getKey().startsWith(videoId+":"))failedSources.add(e.getValue().sourceId);
+        streams.keySet().removeIf(key -> key.equals(videoId) || key.startsWith(videoId + ":")||failedSources.stream().anyMatch(id->key.equals(id)||key.startsWith(id+":")));
+        recovered.keySet().removeIf(key -> key.equals(videoId) || key.startsWith(videoId + ":"));
+        List<String> ids=alternatives.get(videoId);
+        if(ids!=null)streams.keySet().removeIf(key->ids.stream().anyMatch(id->key.equals(id)||key.startsWith(id+":")));
+    }
+    static synchronized String resolvedId(String id,String quality){CachedStream selected=recovered.get(cacheKey(id,normalizeQuality(quality)));return selected==null?id:selected.sourceId;}
+    private static String cacheKey(String videoId, String quality) {
+        return "auto".equals(quality) ? videoId : videoId + ":" + quality;
+    }
+    private static synchronized String cachedStream(String videoId, String quality) {
+        String key = cacheKey(videoId, quality);
+        CachedStream stream = streams.get(key);
         if (stream == null) return null;
-        if (stream.deadline <= System.nanoTime()) { streams.remove(videoId); return null; }
+        if (stream.deadline <= System.nanoTime()) { streams.remove(key); return null; }
         return stream.url;
     }
-    private static synchronized void cacheStream(String videoId, String url) {
+    private static synchronized void cacheStream(String videoId, String quality, String url) {
         // Reuse only a successfully probed, unexpired URL. Keep URLs in memory,
         // for at most two minutes, and leave a full minute before source expiry.
         try {
@@ -46,7 +61,7 @@ final class StreamResolver {
                 long nowSeconds = System.currentTimeMillis() / 1000;
                 if (expiresSeconds <= nowSeconds + 60) return;
                 long remaining = Math.min(120, expiresSeconds - nowSeconds - 60) * 1000;
-                streams.put(videoId, new CachedStream(url, remaining));
+                streams.put(cacheKey(videoId, quality), new CachedStream(url, remaining,videoId));
                 while (streams.size() > 8) streams.remove(streams.keySet().iterator().next());
                 return;
             }
@@ -69,8 +84,9 @@ final class StreamResolver {
     private static final class Request {
         final BooleanSupplier cancelled;
         final Consumer<HttpURLConnection> connected;
-        final long deadline = System.nanoTime() + 45L * 1_000_000_000;
-        Request(BooleanSupplier cancelled, Consumer<HttpURLConnection> connected) { this.cancelled = cancelled; this.connected = connected; }
+        final long deadline;
+        Request(BooleanSupplier cancelled, Consumer<HttpURLConnection> connected) { this(cancelled,connected,System.nanoTime()+22L*1_000_000_000); }
+        Request(BooleanSupplier cancelled, Consumer<HttpURLConnection> connected,long deadline) { this.cancelled = cancelled; this.connected = connected;this.deadline=deadline; }
         void check() throws InterruptedIOException {
             if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Media request cancelled");
             if (System.nanoTime() >= deadline) throw new InterruptedIOException("YouTube audio resolution timed out. Please try again.");
@@ -81,7 +97,7 @@ final class StreamResolver {
             try {
                 connected.accept(connection); check();
                 int remaining = (int)Math.max(1, (deadline - System.nanoTime()) / 1_000_000);
-                connection.setConnectTimeout(Math.min(5000, remaining)); connection.setReadTimeout(Math.min(6000, remaining));
+                connection.setConnectTimeout(Math.min(5000, remaining)); connection.setReadTimeout(Math.min(6500, remaining));
                 connection.setRequestProperty("User-Agent", agent);
                 // This resolver must never inherit source-account cookies or Cine credentials.
                 connection.setRequestProperty("Cookie", "");
@@ -106,18 +122,73 @@ final class StreamResolver {
     }
 
     static String resolve(String videoId) throws Exception {
-        return resolve(videoId, () -> false, connection -> {});
+        return resolve(videoId, "auto", () -> false, connection -> {});
     }
     static String resolve(String videoId, BooleanSupplier cancelled, Consumer<HttpURLConnection> connected) throws Exception {
-        if (videoId == null || !videoId.matches("[a-zA-Z0-9_-]{11}")) throw new IOException("Unsupported track");
-        Request request = new Request(cancelled, connected);
+        return resolve(videoId, "auto", cancelled, connected);
+    }
+    static String resolve(String videoId, String quality, BooleanSupplier cancelled, Consumer<HttpURLConnection> connected) throws Exception {
+        return resolve(videoId,quality,new Request(cancelled,connected));
+    }
+    static String resolveTrack(JSONObject song,String quality,BooleanSupplier cancelled,Consumer<HttpURLConnection> connected)throws Exception{
+        String id=song.optString("id"),normalized=normalizeQuality(quality),key=cacheKey(id,normalized);
+        Request request=new Request(cancelled,connected,System.nanoTime()+32L*1_000_000_000);
         request.check();
-        String cached = cachedStream(videoId);
+        synchronized(StreamResolver.class){CachedStream stream=recovered.get(key);if(stream!=null&&stream.deadline>System.nanoTime())return stream.url;recovered.remove(key);}
+        Exception original;
+        try{return resolve(id,normalized,new Request(cancelled,connected,Math.min(request.deadline,System.nanoTime()+14L*1_000_000_000)));}
+        catch(Exception failure){request.check();original=failure;}
+        // Match the recording before trying other uploads. Do not replace a
+        // requested song with a cover, tribute, live edit, remix or preview.
+        List<String> known=new ArrayList<>();Set<String> tried=new HashSet<>();
+        synchronized(StreamResolver.class){List<String> cached=alternatives.get(id);if(cached!=null)known.addAll(cached);}
+        JSONArray hints=song.optJSONArray("alternateIds");if(hints!=null)for(int i=0;i<Math.min(4,hints.length());i++){String other=hints.optString(i);if(other.matches("[a-zA-Z0-9_-]{11}")&&!other.equals(id)&&!known.contains(other))known.add(other);}
+        String recoveredUrl=tryAlternatives(id,key,normalized,known,tried,request);if(recoveredUrl!=null)return recoveredUrl;
+        List<String> found=Collections.emptyList();
+        try{found=lookupAlternatives(song,new Request(cancelled,connected,Math.min(request.deadline,System.nanoTime()+6L*1_000_000_000)));}catch(Exception ignored){request.check();}
+        if(!found.isEmpty())synchronized(StreamResolver.class){alternatives.put(id,found);while(alternatives.size()>64)alternatives.remove(alternatives.keySet().iterator().next());}
+        recoveredUrl=tryAlternatives(id,key,normalized,found,tried,request);if(recoveredUrl!=null)return recoveredUrl;
+        throw PlaybackFailure.from(original);
+    }
+    private static String tryAlternatives(String original,String key,String quality,List<String> ids,Set<String> tried,Request request)throws Exception{
+        for(String other:ids){
+            if(other.equals(original)||!other.matches("[a-zA-Z0-9_-]{11}")||!tried.add(other)||tried.size()>4)continue;
+            request.check();
+            try{
+                String url=resolve(other,quality,new Request(request.cancelled,request.connected,Math.min(request.deadline,System.nanoTime()+7L*1_000_000_000)));
+                synchronized(StreamResolver.class){CachedStream cached=streams.get(cacheKey(other,quality));if(cached!=null){recovered.put(key,cached);while(recovered.size()>8)recovered.remove(recovered.keySet().iterator().next());}}
+                return url;
+            }catch(Exception ignored){request.check();}
+        }
+        return null;
+    }
+    private static List<String> lookupAlternatives(JSONObject song,Request request)throws Exception{
+        String artist=song.optString("artist"),title=MediaTitles.display(song.optString("title"),artist);
+        if(title.isEmpty()||artist.isEmpty()||song.optLong("durationMs")<=0)return Collections.emptyList();
+        JSONObject client=Events.json("clientName","WEB_REMIX","clientVersion","1.20260911.08.00","hl","en","gl","TZ");
+        VisitorSession visitor=session;if(visitor!=null&&visitor.expires>System.nanoTime())client.put("visitorData",visitor.data);
+        JSONObject body=Events.json("query",title+" "+artist,"params","EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D","context",Events.json("client",client,"user",Events.json("lockedSafetyMode",false)));
+        HttpURLConnection connection=request.open("https://music.youtube.com/youtubei/v1/search?prettyPrint=false",SESSION_AGENT);
+        try{
+            connection.setRequestMethod("POST");connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");connection.setRequestProperty("X-YouTube-Client-Name","67");connection.setRequestProperty("X-YouTube-Client-Version","1.20260911.08.00");connection.setRequestProperty("Origin","https://music.youtube.com");
+            byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);connection.setFixedLengthStreamingMode(payload.length);
+            try(OutputStream output=connection.getOutputStream()){request.check();output.write(payload);}
+            if(connection.getResponseCode()!=200)return Collections.emptyList();
+            return RecordingAlternatives.parse(new JSONObject(new String(request.read(connection,1_500_000,false),StandardCharsets.UTF_8)),song);
+        }finally{connection.disconnect();}
+    }
+    private static String resolve(String videoId,String quality,Request request)throws Exception{
+        if (videoId == null || !videoId.matches("[a-zA-Z0-9_-]{11}")) throw new IOException("Unsupported track");
+        final String resolvedQuality = normalizeQuality(quality);
+        request.check();
+        String cached = cachedStream(videoId, resolvedQuality);
         if (cached != null) { request.check(); return cached; }
         String visitor = visitorData(request, false);
         List<String> failures = new ArrayList<>();
         boolean refreshed = false;
-        for (String[] profile : PROFILES) {
+        List<String[]> profiles=new ArrayList<>(Arrays.asList(PROFILES));
+        String[] preferred=preferredProfile;if(preferred!=null){profiles.remove(preferred);profiles.add(0,preferred);}
+        for (String[] profile : profiles) {
             for (int attempt = 0; attempt < 2; attempt++) {
                 request.check();
                 try {
@@ -133,7 +204,7 @@ final class StreamResolver {
                         String message = bot ? "YouTube blocked anonymous playback with a bot check (LOGIN_REQUIRED). Cine sign-in does not authorize YouTube."
                             : "LOGIN_REQUIRED".equals(state) ? "YouTube rejected public playback (LOGIN_REQUIRED): " + reason + ". Cine sign-in cannot unlock source restrictions."
                             : "YouTube source unavailable (" + safe(state) + "): " + reason;
-                        throw new SourceFailure(message, bot, !bot && !clientOnly);
+                        throw new SourceFailure(message, bot, !bot && !clientOnly && finalRestriction(state,detail));
                     }
                     JSONObject details = response.optJSONObject("videoDetails");
                     if (details == null || !videoId.equals(details.optString("videoId"))) throw new IOException("YouTube returned a different or missing video identity");
@@ -150,17 +221,18 @@ final class StreamResolver {
                         if ((format.optJSONArray("drmFamilies") != null && format.optJSONArray("drmFamilies").length() > 0) || !format.optString("drmTrackType").isEmpty()) { protectedAudio = true; continue; }
                         if (mediaUrl(format.optString("url"))) candidates.add(format);
                     }
-                    candidates.sort(Comparator.comparingInt(format -> preference(format.optInt("itag"))));
+                    candidates.sort(Comparator.comparingInt(format -> preference(format.optInt("itag"), resolvedQuality)));
                     if (candidates.isEmpty() && protectedAudio) throw new SourceFailure("YouTube returned only DRM-protected audio. It is unavailable here.", false, true);
                     if (candidates.isEmpty()) throw new IOException(ciphered ? "YouTube returned signature-ciphered audio, not a usable direct stream" : "YouTube returned no direct public audio formats");
                     List<String> rejected = new ArrayList<>();
-                    for (int i = 0; i < Math.min(2, candidates.size()); i++) {
+                    for (int i = 0; i < Math.min(4, candidates.size()); i++) {
                         JSONObject candidate = candidates.get(i);
                         try {
                             String url = candidate.getString("url");
                             probe(url, request);
                             request.check();
-                            cacheStream(videoId, url);
+                            preferredProfile=profile;
+                            cacheStream(videoId, resolvedQuality, url);
                             return url;
                         } catch (Exception error) { request.check(); rejected.add("itag " + candidate.optInt("itag") + ": " + safe(error.getMessage())); }
                     }
@@ -168,7 +240,7 @@ final class StreamResolver {
                 } catch (SourceFailure error) {
                     request.check();
                     failures.add(profile[0] + " " + profile[1] + ": " + error.getMessage());
-                    if (error.terminal) throw new IOException(String.join("; ", failures));
+                    if (error.terminal) throw new PlaybackFailure("unavailable",false,"This recording is unavailable from its source. Try another recording or a completed download.",String.join("; ",failures));
                     if (error.bot && !refreshed) {
                         refreshed = true;
                         visitor = visitorData(request, true);
@@ -178,11 +250,17 @@ final class StreamResolver {
                 } catch (Exception error) {
                     request.check();
                     failures.add(profile[0] + " " + profile[1] + ": " + safe(error.getMessage()));
+                    if (!refreshed && attempt == 0 && error.getMessage() != null
+                        && (error.getMessage().contains("HTTP 403") || error.getMessage().contains("HTTP 410"))) {
+                        refreshed = true;
+                        visitor = visitorData(request, true);
+                        continue;
+                    }
                     break;
                 }
             }
         }
-        throw new IOException("Public audio resolution failed. " + String.join("; ", failures));
+        throw PlaybackFailure.from(new IOException("Public audio resolution failed. " + String.join("; ", failures)));
     }
 
     private static String visitorData(Request request, boolean refresh) throws Exception {
@@ -193,6 +271,7 @@ final class StreamResolver {
         HttpURLConnection connection = null;
         try {
             connection = request.open("https://www.youtube.com/sw.js_data", SESSION_AGENT);
+            connection.setConnectTimeout(2500); connection.setReadTimeout(3000);
             if (connection.getResponseCode() != 200) return "";
             String text = new String(request.read(connection, 1_000_000, false), StandardCharsets.UTF_8);
             String data = "";
@@ -211,9 +290,8 @@ final class StreamResolver {
 
     private static JSONObject player(String id, String[] profile, String visitor, Request request) throws Exception {
         JSONObject client = Events.json("clientName", profile[0], "clientVersion", profile[1], "hl", "en", "gl", "TZ", "userAgent", profile[4]);
-        if (profile[0].equals("ANDROID_VR")) {
-            client.put("osName", "Android").put("osVersion", "12L").put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("androidSdkVersion", 32)
-                .put("buildId", "SQ3A.220605.009.A1").put("packageName", "com.google.android.apps.youtube.vr.oculus");
+        if (profile[0].equals("IOS_PRODUCER")) {
+            client.put("osName", "iPhone").put("osVersion", "18.3.2.22D82").put("deviceMake", "Apple").put("deviceModel", "iPhone16,2");
         } else {
             client.put("osName", "visionOS").put("osVersion", profile[1].equals("1.02") ? "26.5.23O471" : "26.6.0.23O770").put("deviceMake", "Apple").put("deviceModel", "RealityDevice17,1");
             if (profile[1].equals("1.04")) client.put("platform", "MOBILE");
@@ -237,7 +315,7 @@ final class StreamResolver {
     }
 
     private static void probe(String source, Request request) throws Exception {
-        String url = source.matches(".*[?&]range=[^&#]*.*") ? source.replaceFirst("([?&])range=[^&#]*", "$1range=0-4095") : source + (source.contains("?") ? "&" : "?") + "range=0-4095";
+        String url = source; // Match the player: bounded Range header on the original signed URL.
         for (int redirect = 0; redirect <= 2; redirect++) {
             if (!mediaUrl(url)) throw new IOException("YouTube returned an unsupported media host");
             HttpURLConnection connection = request.open(url, MEDIA_AGENT);
@@ -265,8 +343,20 @@ final class StreamResolver {
         try { URL url = new URL(value); return MainActivity.allowedNetworkUrl(value) && url.getHost().toLowerCase(Locale.ROOT).endsWith(".googlevideo.com") && url.getPath().equals("/videoplayback"); }
         catch (Exception error) { return false; }
     }
-    private static int preference(int itag) {
-        switch (itag) { case 140: return 0; case 139: return 1; case 251: return 2; case 250: return 3; case 249: return 4; default: return 5; }
+    private static String normalizeQuality(String quality) {
+        return "low".equals(quality) || "normal".equals(quality) || "high".equals(quality) ? quality : "auto";
+    }
+    private static int preference(int itag, String quality) {
+        switch (quality) {
+            case "low": switch (itag) { case 139: return 0; case 249: return 1; case 250: return 2; case 140: return 3; case 251: return 4; default: return 5; }
+            case "normal": switch (itag) { case 140: return 0; case 251: return 1; case 250: return 2; case 139: return 3; case 249: return 4; default: return 5; }
+            case "high": switch (itag) { case 251: return 0; case 140: return 1; case 250: return 2; case 249: return 3; case 139: return 4; default: return 5; }
+            default: switch (itag) { case 140: return 0; case 139: return 1; case 251: return 2; case 250: return 3; case 249: return 4; default: return 5; }
+        }
+    }
+    static boolean finalRestriction(String state,String detail){
+        String value=detail.toLowerCase(Locale.ROOT);
+        return "AGE_CHECK_REQUIRED".equals(state)||value.contains("age-restricted")||value.contains("confirm your age")||value.contains("video is private")||value.contains("removed by the uploader")||value.contains("deleted by the uploader");
     }
     private static String sourceReason(JSONObject status) {
         String reason = status.optString("reason");

@@ -1,284 +1,342 @@
- Cine music progress
+# 29 November 2026 — Expanded DJ and all-queue implementation in progress
 
-## Home redesign — 2026-11-06
+Approved scope: measured tempo/beat alignment, bar-aware timing, lyrics-guided vocal protection, bass handover, consistent loudness/headroom, compatible measured-key pairing, hold/build/wind-down energy direction, quieter and prepared commentary, measured deck feedback, saved mixing profiles, stable A/B alternation, playback interruption investigation, and pointer/remote queue reordering across every playback context. TV Dj Cine must remain in the top navigation, with its Home block removed. Owner additionally requested quieter music during speech and better selectable voices. TV debugging address is now 192.168.10.102:41117; USB phone is R58M34PT7SN.
 
-- [x] Added replay tiles, artwork-led release spotlight, horizontal shelves, category filters and a playlist import entry.
-- [x] Discovery now uses followed artists plus listening/favorites artist IDs, hourly editions and manual Refresh instead of a fixed three-artist cache.
-- [x] Offline Home only offers downloaded songs for direct playback.
-- [x] 80 mobile tests, TypeScript/Vite and Android APK builds passed.
-- [x] Isolated four-theme layout checks, Refresh and playlist-import navigation passed. Real phone Home rendered personal library and a 2026 release.
-- [ ] Actual provider playlist imports, download timing, lyrics timing, gestures and deep links still require end-to-end validation.
-- [ ] Startup splash cold-launch verification and broader profile/UI review remain open.
+Current source additions: DjSignal measurements and conservative confidence gating; DjAnalysis background MediaExtractor/MediaCodec head/tail decoding with compressed range traffic bounds and no audio written to public storage; DjMixPlan media-time scheduling; Media3 pitch-preserving playback rates and bass/peak PCM processing; prepared private narration cache with music continuing underneath and 180ms duck/recovery; Native cached cloud-voice playback and installed-voice quality selection; Firebase TTS adapter and voice picker; DJ profile persistence; lyrics interval ingestion; queue pinning and rebased drag/remote reordering. The connection lease is renewed before auxiliary requests and tolerates short network interruptions. These changes remain private Lab work.
 
+Validation so far: native Java compilation passed before the final voice additions. Synthetic beat tests exposed and then corrected a half-tempo peak-selection bug; estimates at 72/90/100/120/124/150/180 BPM now pass with confidence gates, safe rate matching and silence rejection. Twenty-one focused JS tests passed for queue reordering across a track-advance race, DJ preferences, narration cadence, stripping session metadata, session steering and prior playlist/deck behavior. Mobile/TV layout fixtures passed the existing viewports before final voice UI. Lab 22 Mobile and TV were installed for investigation; phone playback was actually controlling the TV, and real TV music playback was subsequently observed. No conclusion about new measured tempo/audio quality is claimed from that observation. Final source compilation, actual analysis/voice/drag checks and final private candidate packaging are still in progress.
 
-Updated: 2026-11-05 (Africa/Nairobi). This checkpoint supersedes the historical notes below.
-
-## Current checklist
-
-- [x] Inventory the supplied Figma file: 144 top-level frames, 36 screen types across four themes.
-- [x] Implement the four-theme Android interface with the supplied artwork, icons and Inter font.
-- [x] Connect onboarding, Home, Search, Explore, Library, catalog details, playlists, player, lyrics, queue, downloads and account screens to application state and services.
-- [x] Remove the unwanted authentication footer.
-- [x] Correct verification-request messaging, focus visible errors, and avoid offering unsupported Google sign-in in the browser preview.
-- [x] Preserve the selected song when creating a playlist; save artwork and reorder drafts, preserve remote additions, and discard cancelled edits.
-- [x] Add explicit back/collapse affordances; fix full-player artwork sizing and library icon contrast in all themes.
-- [x] Warm the anonymous music connection on launch and reuse validated, unexpired stream URLs; invalidate rejected sources before retry.
-- [x] Complete the browser flow review, native resolver checks and updated Android debug build.
-- [ ] Validate this build on a connected Android device: Google consent, audible/background playback, media controls, encrypted download completion and offline replay. No device was attached at this checkpoint.
-- [ ] Confirm the user's actual login error and inbox delivery. Real backend checks passed earlier in this work, but delivery to the user's address is not verified.
-- [ ] Release preparation and optional feature expansion: public playlists, release notifications, crossfade and gapless playback are not implemented. Their UI does not pretend they work.
-
-## Review this build
-
-- APK: `android/app/build/outputs/apk/debug/app-debug.apk` (9,141,025 bytes).
-- SHA-256: `5af48465bb1b440fd7bec852e5a3e42f05b1ae64885b1f097f3e8a1f0048c3ad`.
-- APK signature verified (v2); all 502 built web files matched the APK byte for byte, including 460 Figma assets and the font. No browser test fixture was packaged.
-- Local preview: http://127.0.0.1:5178/ served by `node scripts/preview-mobile.mjs`. Browser preview uses real email/password auth; Android Google sign-in and native audio/download features require the APK.
-- Browser screenshots and report: `.device-test/design-review/`. These use explicitly isolated synthetic catalog/account/native fixtures, not real listening or email delivery.
-- APK verification report: `.device-test/apk-verification.json`.
-
-## Current validation
-
-- `npm.cmd run build --prefix mobile`: TypeScript and Vite production build passed.
-- `npm.cmd test --prefix mobile -- --maxWorkers=1 --no-file-parallelism`: 72 tests passed.
-- `node android/tests/native-bridge.test.mjs`: five bridge checks passed.
-- `node android/tests/stream-resolver.test.mjs`: 27 production resolver cases passed, including cancellation, source restrictions, cache expiry and invalidation.
-- `node android/tests/stream-resolver.test.mjs --live`: three public tracks resolved through the production Java resolver; media MIME/container checks passed with a 4 KB read cap. This establishes stream availability, not audible device playback.
-- `node scripts/check-design-ui.mjs`: 15 browser checks passed, no uncaught errors. Covers four themes, onboarding, verification failure/retry, playlist persistence/discard/reorder, profile save/discard, search empty/error/retry, download job controls, player seek/pause/queue removal, and widths 320/360/720.
-- `node scripts/check-cloud-ui.mjs` against a temporary Vite server: six isolated real-hook account-sync regressions passed, no uncaught errors or external requests.
-- Offline Gradle `assembleDebug`: passed. No new device installation or release is claimed.
-
-## Streaming decision
-
-Keep the currently validated catalog while improving its startup path. The tested JioSaavn public host failed DNS resolution; an Audius catalog request succeeded but did not establish a faster equivalent catalog. No alternative has been proven to improve the user's actual playback experience. Measure time to audible playback on the device before claiming a speed improvement. The resolver's short-lived URL cache and launch warm-up are implemented and regression-tested.
-
-## Historical record
-
-The sections below retain earlier implementation history. Their build hashes, test counts, device results, preview behavior and feature descriptions may be outdated; use the checkpoint above for current status.
+Do not claim any feature complete solely from this in-progress entry. Public apps, update feeds, site and dashboard have not been published or replaced.
 
 ---
 
- # Cine music — progress and resume notes
+# 29 November 2026 — Next implementation batch: remove silence before DJ narration
 
-Updated: 2026-10-21. Workspace: `D:\2nd Year projects\linermusic`.
+Owner reports long silent gaps after some tracks before Dj Cine speaks, which interrupts the listening mood. Add this to the next Mobile and TV Lab implementation alongside the tempo/beatmatching work. This is an open bug, not an implemented fix.
 
-## Current UI reconstruction
+Current code evidence: PlaybackService.transitionToPreloaded releases the outgoing player for a narrated transition and does not start the prepared incoming player until narration finishes. beginDjIntro marks the session loading and waits for DjSpeech completion. DjSpeech.speakReady may first wait up to 8 seconds for engine initialization; a queued utterance has a 30-second overall timeout. This ordering can leave neither music player audible while the engine or network voice prepares. These paths explain a plausible source of the reported gap; their presence is not a measurement of the owner's exact incident.
 
-This section supersedes older visual-completion and authentication notes below. The approved written Cine music specification and local reference images are being implemented as real components, not screenshots or demonstration songs.
+Implementation requirements for the next batch:
+- Warm the selected installed voice early and prepare/synthesize the upcoming introduction while music is still playing. Prefer an available offline voice; a network voice must not hold playback hostage.
+- Cache prepared speech privately with bounded storage and keys covering text, language and actual selected voice. Never expose cached narration publicly or retain obsolete account/session content indefinitely.
+- Coordinate music, actual speech-start and speech-end callbacks in one generation-fenced handover. Keep music audible while voice prepares; duck it smoothly under ready speech and restore it afterwards. Do not insert an artificial silent wait between music and voice.
+- If speech is late, fails, or is unavailable, continue the prepared music and skip that introduction. Do not play a stale delayed intro over an unrelated later song. Distinguish a short speech-start deadline from a reasonable spoken-duration timeout.
+- Handle pause, skip, seek, new requests, voice off, language/output changes, app recreation and phone/TV transfer without replaying, stranding or overlapping introductions. Spoken narration must remain at natural tempo even when music beatmatching is active.
+- Show Speaking only when the voice engine actually starts speaking. Voice preparation must not falsely imply audible speech or freeze the music UI.
+- Record bounded, non-sensitive timings for voice preparation, actual speech start/end and music handover. Check warm/cold engine, offline/online voice, failed synthesis, rapid skips and linked playback on both devices. Native callback completion alone does not prove that the owner heard narration.
 
-- [x] Audit Android/WebView architecture, real catalog contracts, playback/download integrations, reference boards, and original vector/splash pack.
-- [x] Identify Firebase endpoint restrictions, stale queue reconciliation, broken navigation/back handling, and unsupported controls before rebuilding.
-- [x] Replace the monolithic presentation with a typed shared shell, retained tabs, four semantic themes, shared accessible components, and a single playback controller.
-- [x] Integrate rebuilt browsing/library/detail and account/authentication screens.
-- [x] Integrate native queue snapshots, real download jobs, service-owned sleep timer, Firebase endpoint repair, image chooser, and system-bar/back fixes.
-- [ ] Verify type checking, unit tests, local-browser layouts/interactions, and offline Android build. No new device or integration results are claimed until run.
+Acceptance: no deliberate silent gap waiting for narration; music continues when a voice misses its start deadline; ready introductions enter and leave smoothly, stay comprehensible over ducked music and never arrive after their relevant track/session. Exact timing thresholds and listening quality still require implementation and device validation. No app code, build, installation or public deployment was performed for this scheduling request.
 
-Use installed/cached tooling and local assets; avoid large network installs and media tests over the mobile hotspot. Audio downloads remain AES-GCM encrypted in private app storage, without plaintext public export. Firebase configuration is supplied for the real project; enabled providers, deployed database rules, and real email delivery remain separate verification requirements.
+---
 
-### Verified checkpoints
+# 29 November 2026 — Tempo/beatmatching research gap identified
 
-- Mobile production build passed; the final Android debug APK and instrumentation APK assembled using `--offline`.
-- Current mobile suite: **55 tests passing**. Native bridge suite: **7 device checks passing** on Samsung SM-G975U1 (Android 12).
-- Offline Chrome UI report: `.device-test/ui-report.json`, with responsive and interaction checks, local test-only catalog/artwork/native fixtures, no external requests, and no uncaught JavaScript errors.
-- Actual cloud-hook browser regressions: `.device-test/cloud-ui-report.json`, 6/6 passing. Covers delayed/null PATCHes, newer SSE edits, nested array updates, account-deletion drain/suspension, failed writes, and stale token-refresh failure after a new session.
-- Independent correctness review findings were fixed: fresh reauthentication must not reuse an old ID token; pending deletions must not strand later edits; old refresh failures must not sign out a newer session; SSE arrays must retain siblings; acknowledged writes must not overwrite newer server events; deletion must suspend and settle cloud writes before removing data.
-- Live Firebase checks confirmed the real Authentication project, enabled email/password endpoint, and Google OAuth authorization setup. The actual Web OAuth client was discovered from the service and added to `mobile/public/firebase-config.json`, without logging tokens or authorization URLs.
-- Live RTDB check initially found anonymous reads allowed. Owner-only, verified-user rules from `database.rules.json` were deployed using the existing Firebase CLI session. An independent follow-up returned HTTP 401 `Permission denied` for unauthenticated reads.
-- Live endpoint reports: `.device-test/online-report.json`. The hosted public init-config URL returns 404; it is optional because the app bundles its configuration. User sign-in, email delivery, and device Google consent are not inferred from endpoint availability.
-- **New:** Download auto-retry with exponential backoff (30s → 1m → 2m, max 5m, 3 attempts) implemented in `useDownloads.ts`, mirroring Spotify offline behavior.
-- **New:** Auth gate + onboarding flow (country → genres → real catalog artist search) gated behind verified Firebase account; taste profile personalizes Home queries.
-- **New:** Google sign-in fixed on Android 12+ via CredentialManager + cached AndroidX Google ID library; cancellation returns usable form.
-- **New:** Streaming playback fixed via anonymous visitor warm-cache; public tracks verified (Mtu Mzima, Shape of You, Never Gonna Give You Up) with valid audio/mp4 containers.
-- **New:** Search updates live per keystroke with 300ms debounce, stale request cancellation, and clean history (no partial keystrokes saved).
-- **New:** Playlist picker in song menu shows all playlists with covers/counts; "Create playlist" option.
-- **New:** Email verification and password recovery screens include "check spam/junk folder" guidance.
-- **New:** Verification screen centered layout with larger touch targets and clear visual hierarchy.
-- Final debug APK: `android/app/build/outputs/apk/debug/app-debug.apk` (4,520,366 bytes, SHA-256 `1d2532708a07220a26eb7b5fedb108089e7f992d87de70a144465af0ef5abb0d`).
+Owner correctly identified that Lab 21 mixing does not adjust tempo. Current implementation only overlaps two players and applies gain envelopes; no BPM estimator, beat grid, phase alignment, downbeat/phrase detector or pitch-preserving tempo schedule is wired. PlaybackService.maybeStartCrossfade triggers from remaining milliseconds, and CinePlayer never sets Media3 PlaybackParameters. Do not describe Lab 21 as beatmatched or equivalent to Apple AutoMix.
 
-## User requirements and decisions
+Primary research checked this turn:
+- Apple AutoMix explicitly analyzes audio features and uses time stretching and beatmatching: https://www.apple.com/newsroom/2025/06/apple-services-deliver-powerful-features-and-intelligent-updates-to-users-this-fall/
+- Mixxx distinguishes rate matching, beat/phase synchronization, quantization and key lock. Matching BPM alone does not line up the beat positions: https://manual.mixxx.org/2.5/en/chapters/user_interface and https://manual.mixxx.org/2.5/en_gb/chapters/djing_with_mixxx
+- Android Media3 supports independent speed/pitch through PlaybackParameters and Sonic processing: https://developer.android.com/reference/androidx/media3/common/PlaybackParameters and https://developer.android.com/reference/androidx/media3/common/audio/SonicAudioProcessor
+- Essentia exposes BPM, beat positions and confidence, and explicitly warns RhythmExtractor2013 uses whole-track statistics and is unsuitable for real-time detection: https://essentia.upf.edu/tutorial_rhythm_beatdetection.html
+- Percival and Tzanetakis describe onset strength, autocorrelation and pulse correlation for tempo estimation; this is not equivalent to a complete phrase/downbeat analysis system: https://webhome.csc.uvic.ca/~gtzan/output/taslp2014-tempo-gtzan.pdf
+- Spotify's published Mix features include BPM/key display, volume/EQ/filter transitions and BPM/key-based Smart Reorder. These public documents do not disclose its private recommendation or mixing algorithms: https://support.spotify.com/uk/article/mixed-playlists/ and https://newsroom.spotify.com/2026-02-25/smart-reorder-playlist-mixing/
 
-- Turn the user's fork, https://github.com/heisbaed/linermusic, into an Android app.
-- The Android app name is **Cine music** (exact display label).
-- Downloads must behave like Spotify offline downloads: listen inside this app; no exported MP3, sharing download files, or public Downloads/music-library copy.
-- The user's local asset pack is `Cine_Music_Android_Asset_Pack/` (4.8 MB). Android launcher, native splash, notification and matching UI icons have now been integrated. Android theme colors are tuned to the existing dark app; web UI icons are color-tinted through CSS masks. Pack source remains in place.
-- Latest instruction: **save progress in Markdown because the user is running out of tokens**. Do not treat this checkpoint as a finished production app.
+Concrete remaining engineering: bounded background audio analysis with no startup blocking; versioned per-recording BPM/beat timing/confidence cache; incoming and outgoing tempo compatibility including half/double-time ambiguity; a conservative pitch-locked rate schedule; phase-aligned cue timing and beat-count-based overlap; smooth restoration to natural tempo; correct seeks, repeat, skips, cancellation, manual mixes, playback clocks, reduced motion and remote snapshots; actual musical listening trials on Mobile and the weaker TV. Unknown or unstable rhythm must retain ordinary crossfade, with no fabricated BPM or fake Synced state. Spoken introductions should not be time-stretched. Large tempo differences should not be forcibly synchronized.
 
-## Current outcome
+No app source was changed, no APK built/installed, and no public deployment made during this research turn. Automatic beatmatching remains unimplemented; research findings are not a feature-completion claim.
 
-There is a compiled, installed Android **debug** APK, a mobile React interface, and native playback/encrypted offline-storage code. This is a first Android implementation, not complete feature parity with upstream.
+---
 
-- App APK: `android/app/build/outputs/apk/debug/app-debug.apk` (1,433,343 bytes; latest build includes the asset pack).
-- Device-test APK: `android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` (latest local instrumentation build).
-- Application ID: `com.heisbaed.cinemusic`.
-- Version: `0.1.0` / versionCode `1`.
-- Android min SDK 26; compile and target SDK 36.
-- **Nothing has been committed, pushed, published, or released.**
+# 29 November 2026 — Lab 21 combined repair and actual device results
 
-## GitHub and source acquisition
+Separate Mobile and TV Lab 21 APKs (0.1.20-lab.21, code 21) are built. Both Mobile and TV installations returned Success. Both installed versions were confirmed as 0.1.20-lab.21/code21. TV received the final short-screen spacing correction; packaged CSS was independently checked against the current built TV stylesheet. The installed TV page then measured 541px scroll height in a 541px viewport with header below y12 and decks below y64, so the earlier overlap is absent. Original production installations and all public feeds/releases/sites/dashboard remain unchanged.
 
-The original workspace was empty. Shell GitHub access, Git clone, GitHub CLI login, and npm registry downloads are blocked by this environment's network permissions. The saved `gh` token also originally reported invalid; avoid exposing tokens.
+Completed: direct Dj Cine navigation entry in both apps and Home shortcut above featured content; focused Mixing sheet with 0–20 second overlap and four actual gain curves; opaque theme-aware DJ sheets; acceptance/routing of Cue, manual crossfader, release, curve, voice controls; immediate local-owner transport/queue dispatch without a cloud preflight; startup serialization fixed with finite zero mix progress. TV DJ stage now uses two softened artwork colour layers, restrained theme lighting, a shaded centre and fine texture. It does not animate a full-screen blur; cover changes fade and reduced-motion settings are respected. Short TV composition was corrected after observing header/deck overlap at the real 962x541 CSS viewport; the correction measured 541px content in a 541px screen with no overlap/scrolling before packaging.
 
-The user connected the **GitHub plugin**, reloaded this session, and its repository tools now work. Use the available GitHub connector tools for reads if terminal access remains blocked. The fork is public, default branch `main`, upstream `tryliner/desktop`.
+Actual checks: reproduced the original startup failure before the audio service was created, then observed real Hot Body playback on TV (position advanced, real duration, nextReady true). Automatic transition Hot Body -> Laho II completed with native mixing observed. A real linked session moved from TV to phone, where Alujon played locally with no remote owner flag and advancing position. Phone's actual Cue button paused at position zero, Play resumed, and native manual crossfading held gain progress .35 with mixManual true before release completed into If You Like. After the final TV install, real Laho II playback and another active automatic mix were observed again; the cached source resolved in 49 ms and prepared in 2097 ms in that sample. The phone's focused Mix sheet measured 410x494 with an opaque surface and four transition choices. TV voice engine reported English and Kiswahili available; a real introduction was observed speaking and completing into music, but audibility was not independently heard by the agent.
 
-The original is a React 19 / TypeScript / Electron desktop application. Its API signing, CORS/header rewriting, desktop controls, and playback cannot just be wrapped unchanged into an APK.
+Validation: 16 focused JS tests passed; Android Connect-only instrumentation passed new/active-session JSON serialization and deck command acceptance. Its first compilation encountered an obsolete widget_close reference in an unrelated media-surface test; that reference was updated to the widget's actual three controls and the focused instrumentation then passed. The broader widget/offline suite was not run. Final rendered fixtures covered four themes, 393x820, narrow 320x640, TV 1280x720 and mobile landscape; no viewport overflow, Add to Playlist persisted, remote range input dispatched, and fader-cap animation was observed. Fixture media is demonstration content and was never packaged as production music. APK hashes are recorded privately in .device-test/lab/lab21-artifacts.json.
 
-Source was fetched through GitHub tools into this workspace. This is a **source snapshot, not a Git clone**: `.git` does not exist. Snapshot tree SHA: `332b77295537fb87dd3a152338581aa1b2d54cd5` (a Git **tree** SHA, not a verified commit SHA).
+Limits: these checks establish the reproduced startup fix and the listed real playback/control flows, not every intermittent source failure. No fresh semantic mood recommendation quality trial was performed in this repair; the previously recorded AI selection quality issue remains open. Remote Firebase command latency was not benchmarked as eliminated. Public deployment remains gated on owner acceptance of Lab.
 
-- Tree response is saved in `.source-import/tree.json`.
-- 504 source files matched Git blob hashes exactly after correcting an import-added trailing newline.
-- `.gitignore` and `src/languages/locales/de.json` differ in line endings; their original files use CRLF.
-- `.github/assets/` README preview images/GIF were intentionally excluded from the import.
-- **Import gap:** `src/assets/wallhaven-5g1yz8.jpg` is currently a zero-byte file. GitHub's contents API returned empty content for this >1 MB image, and the connector's blob fetch rejected binary content. Restore the original wallpaper later. It is used by the original desktop login UI; the mobile app does not import it.
-- `.source-import/` contains base64 intermediates for imported binary icons/images. Do not commit these or the environment caches.
-- `scripts/verify-source-snapshot.py` checks the upstream snapshot. Once intentionally changing original files, mismatches are expected.
+---
 
-Upstream `LICENSE` is **source-available**, not unrestricted open source. It explicitly permits local personal noncommercial modifications, and restricts public competing forks/binary redistribution without permission. Work here stayed local; inspect that actual license before a public release. Original attribution/license files are preserved.
+# 29 November 2026 — Combined Lab playback, Mix panel and DJ navigation repair (in progress)
 
-## Implementation
+TV Lab sign-in was approved by the owner and its real Home was observed. Both devices were temporarily offline; after the owner restored connectivity, the phone startup failure was reproduced with a real saved catalog track. Native diagnostics showed IllegalArgumentException before the audio service started. Root cause: CineConnect.stateFor serialized optDouble("mixProgress") without a default; a newly created session lacks that key, so Android returned NaN and JSONObject rejected the entire new session. Startup and older remote snapshots now use a finite zero default. A focused Android regression covers new-session serialization, active mix progress and routed deck commands.
 
-### Mobile frontend (`mobile/`)
+Other changes in this candidate: direct Dj Cine entries in Mobile navigation and TV top navigation, Home shortcuts above featured content, a dedicated compact Mixing panel (duration and four real transition curves), opaque theme-aware DJ sheets, truthful selected-deck state, Android bridge and Connect acceptance of Cue/manual crossfader/resume/style/voice commands, and immediate transport/queue handling on the confirmed local playback owner. onMain dispatch also handles calls already on Android's main thread without waiting on itself. Native startup errors now update pending UI error state as well as showing a message.
 
-An independent React 18 mobile entry/build reuses the fork's pure Innertube catalog/search mappers and playback profiles. Desktop entry and Electron files remain separate. React 18 and Vite 5 were available in the machine's cache; the root desktop package was not downgraded.
+Validation so far: TypeScript compilation and 16 focused DJ/playlist/QR tests passed. Rendered fixture checks cover four themes, narrow Mobile 320x640 and actual-TV-sized 962x541 mixing panels; all four style choices and one selected indicator are present, panels are opaque, duration edits persist, no horizontal panel overflow. Existing Onyx fixture checks retain working playlist creation, remote fader input and animated cap movement. These are fixture checks, not real music playback proof. Rebuilding and installing one consolidated Lab 21 candidate; actual playback/mixing verification remains in progress. No production app, public release/feed, site or dashboard was published.
 
-- `mobile/src/App.tsx`: home, search, liked songs, local playlists, YouTube/YouTube Music playlist-link import, downloads, song menus, queue, mini player, full player, seeking, shuffle/repeat controls, lyrics, settings, messages, error states.
-- `mobile/src/style.css`, `tokens.css`: dark green/lime responsive design; CSS masks tint the pack's UI SVG icons to the existing palette; temporary CSS vinyl art remains.
-- `mobile/src/Icons.tsx`: code-native SVG icons.
-- `mobile/src/catalog.ts`: reuses `src/shared/media/innertube/` search/catalog mappers. Resolves direct audio using the fork's VISIONOS and ANDROID_VR profiles; prefers AAC. It does **not** yet port Electron's WEB_REMIX PO-token worker/fallback.
-- `mobile/src/native.ts`: async native HTTP bridge, bounded/chunked responses, request cancellation/timeouts, player/download event plumbing, browser-preview fallback.
-- `mobile/src/library.ts`: local library persistence, deduplication and LRC parsing.
-- `mobile/src/main.tsx`: entry and root error boundary.
-- Likes/playlists/recent queue are local to the device. **Upstream account login/cloud library sync is not ported.**
-- Lyrics use LRCLIB `/api/get` (https://lrclib.net/docs), with simple timestamp sync and localStorage caching; not upstream syllable-level rendering.
-- Downloaded artwork is not yet explicitly cached for offline use; missing images show an app placeholder.
-- `mobile/vite.config.ts`: builds assets straight into `android/app/src/main/assets`.
-- `mobile/index.html`: viewport/CSP and Cine music title.
-- `mobile/public/cine-icon.png`, `mobile/public/cine-symbol.png`, and `mobile/public/cine-icons/`: supplied app icon, brand symbol, and UI icon SVGs.
+---
 
-### Android (`android/`)
+# 29 November 2026 — Onyx Lab trial installation and TV approval routing
 
-Native Java + Android framework APIs; no Capacitor dependency. Gradle Android plugin 9.0.1.
+Owner authorized trying the rendered Onyx layouts on the connected phone and TV. Separate Mobile and TV Lab 19 APKs built and installed successfully. Both devices reported 0.1.20-lab.19/code19. The owner then found TV approval opening the public app, because the QR used the public HTTPS app link shared by both installs.
 
-- `MainActivity.java`: serves bundled assets at `https://appassets.androidplatform.net`; disables file/content access and mixed content; restricts navigation; exposes the JS bridge only in the bundled WebView. Native HTTP allows explicit HTTPS hosts, supports headers needed by upstream catalog, cancels requests, and chunks replies. Notification permission is requested on playback/download. Back handling is delegated to the UI; root can background the activity. WebView debugging is enabled only for debug builds.
-- `PlaybackService.java`: foreground native MediaPlayer/MediaSession, notification controls, audio focus, headset-unplug pause, seek/pause/resume; queue lives natively and supports next/previous/shuffle/repeat after the activity closes. Native resolver handles the next streamed track; offline entries use the vault directly. Pause/loading/error behavior still needs broader device testing.
-- `StreamResolver.java`: native counterpart to the fork's direct playback profiles, used for background queue advancement. Live success is unverified.
-- `OfflineVault.java`: AES-GCM encryption using a non-exportable Android Keystore AES key. Ciphertext lives under app-private `getNoBackupFilesDir()/offline` as hashed `.cine` files. Track ID is authenticated as AAD. Writes use `.partial` + rename, metadata uses AtomicFile, failures remove partial files. Playback decrypts into a memory-backed MediaDataSource, avoiding decrypted files on disk. Downloads have a **64 MB per-track limit** because playback decrypts the whole track into memory. Key generation uses a static lock.
-- `DownloadService.java`: foreground download work, progress and error events, serialized native download queue; validates audio responses, sends bytes straight to the vault. Does not use MediaStore, public downloads, FileProvider, or share intents. Resume/retry across app/process death is not implemented.
-- `Events.java`: package-scoped broadcasts protected by a signature permission.
-- `AndroidManifest.xml`: app-private services, no storage permissions/provider; backups disabled and data-extraction exclusions.
-- Supplied adaptive and round launcher resources live in `res/mipmap-*`; Android 12+ animated splash resources are under `res/drawable-v31` and `res/values-v31`, with a centered static pre-Android-12 launch background. Notification uses `@drawable/ic_cine_notification`.
-- The AndroidX splash dependency documented by the pack was not added because its cached metadata needs an uncached AndroidX annotation artifact. The app uses platform splash theme resources directly and starts `MainActivity` with the existing app theme.
+Fixed the trial routing: Lab QR links now use cinemusic-lab://pair for sign-in and phone-assisted search, with a Lab-only Android intent filter and native handler. Production QR URLs remain https://cinemusic.web.app/tv-connect. The shared parser rejects untrusted hosts and malformed identifiers. Three routing tests passed. The TV sign-in screen explicitly identifies TV Lab and approval in Cine music Lab. Real Firebase authentication and encrypted TV approval are retained; no debug login or account-token copying was used.
 
-## Verification: what passed
+Separate Mobile and TV Lab 20 APKs compiled and installed successfully using push installation. On the phone, Android's resolver confirmed the new scheme selects com.heisbaed.cinemusic.lab/MainActivity directly. TV displayed the new TV Lab sign-in text and generated a fresh QR. Owner is asked to approve that new code; TV sign-in completion is still pending. A direct attempt to open the genuine approval on the phone was interrupted by USB disconnect, so no approval was performed by the agent.
 
-1. `npm.cmd run build` from `mobile/`: TypeScript and Vite succeeded. Approximate bundled JS 199 KB; CSS 20 KB.
-2. `npm.cmd run test --prefix mobile`: **4 tests passed** (`mobile/src/library.test.ts`) covering favorite toggling, playlist order/deduplication, multi-timestamp LRC parsing, and playback-time formatting.
-3. Gradle `:app:assembleDebug :app:assembleDebugAndroidTest --offline --no-daemon`: **BUILD SUCCESSFUL**. Latest test-only rebuild also succeeded.
-4. Both APKs installed successfully on the local Android API 34 emulator. All four instrumentation checks passed: encrypted private storage roundtrip/deletion, tamper rejection, interrupted-download cleanup, and native offline play/pause/seek/queue advance after activity close. Queue test race was fixed by restoring its explicit test queue after WebView startup.
-5. The asset-integrated APK built offline successfully, installed, and rendered the home screen. The pack's gradient symbol and lime-tinted UI icons are visible. Screenshot: `.device-test/cine-music-assets-installed.png` (landscape Android TV emulator; not phone validation). Recent log check showed no app startup exception.
-6. Chrome mobile viewport **393 x 852** UI check passed: home no horizontal overflow, all four navigation screens render, playlist creation persists, settings open/close; **no uncaught JS exceptions**. Report: `.device-test/ui-report.json`. Runner: `scripts/check-mobile-ui.mjs`.
-7. Browser screenshots inspected/generated:
-   - `.device-test/cine-music-home.png` (visually inspected, looks correct)
-   - `.device-test/cine-music-search.png`
-   - `.device-test/cine-music-library.png`
-   - `.device-test/cine-music-downloads.png`
-   - `.device-test/cine-music-settings.png`
+USB debugging repeatedly drops while the Samsung ADB driver remains visible. Restarting the debugging server restored the phone; push installation succeeded after a streamed retry failed. TV stays available at 192.168.10.101:5555. No further native playback, voice or manual-crossfader success is claimed in this installation turn: the first phone DJ check lost its debugging connection. Phone Lab account/library were preserved by update installation. Production apps, public release assets, websites, dashboard and OTA feeds were not changed.
 
-## Verification: incomplete / failed / next
+Current private files: .device-test/lab/Cine-Music-Lab.apk and Cine-Music-TV-Lab.apk, Lab 20. The earlier report's AI selection quality/availability issue remains open. Complete the owner-approved trial before any public release.
 
-Native encrypted offline playback and vault checks passed on the local Android TV API 34 emulator. Streaming/network download and physical-phone behavior are still unverified.
+---
 
-`android/app/src/androidTest/java/com/heisbaed/cinemusic/VaultChecks.java` implements real device checks for:
+# 29 November 2026 — Onyx implementation and crossfader preview
 
-1. AES-GCM round trip, private ciphertext/metadata, deletion.
-2. Tamper rejection.
-3. Interrupted-download cleanup.
-4. Generated WAV stored encrypted, native offline playback, pause, seek/resume, and advancing the native queue after closing the activity.
+The owner selected Onyx, requested stronger craft, actual deck buttons, all four themes, a compact mobile page and a physical animated crossfader. A new code-built DjOnyx/DjRecord screen replaces the previous DJ presentation. Mobile portrait keeps one record and the next-song preview; landscape Studio and TV show both decks. Records use scalable material/cover layers, not a screenshot. Theme tokens style every surface/control; original artwork is unchanged. Cue, current-track Loop 1, next-track Play/Cue, song actions, mixing controls, Queue and session steering are wired. TV range controls now accept the remote's horizontal keys.
 
-The first instrumentation run ended with a MainActivity input-focus ANR. A later run reached the first three passes but failed the queue-advance assertion because WebView startup could overwrite the test queue. The instrumentation setup now restores its explicit queue after app startup; the latest full run passed all four checks.
+The physical A/B crossfader reflects native blend timing, interpolates its cap between published states without rerendering the page, and respects reduced motion. Native manual blending can start from a ready non-narrated next track, hold a requested gain position, continue smoothly on release and return to the outgoing track at the original endpoint. Deck-side metadata persists through automatic/manual handover and Connect. Controls are disabled if a truthful playable handover is unavailable. Per-song exact-pair transition overrides and 0–20 second envelope styles remain intact. This is not beat synchronization, pitch shifting, scratching or EQ/filter mixing.
 
-The only actual installed system image is Android TV API 34 x86. `Pixel_7_API_33` AVD config exists but its system image is missing. A new workspace-local AVD (`CineMusicTest`) avoids modifying the user's AVDs. The emulator was switched back to `1920x1080`, density `320`; after that the actual Cine music UI rendered and the short app error log check was clean. This is **not physical-phone validation**.
+Additional source work: Replace Next preserves the current song and rejects stale results, Steering requests retain genre/mood as appropriate, session saving stores the actual DJ queue with playlist mixing settings, voice volume is passed to the actual Android speech engine, spoken-introduction changes affect the queued session, and DJ song menus support library playlists/create, Favorites, download on Mobile, queue and real artist/album navigation. Model-based selection quality/availability remains unresolved from the preceding repair and must not be called finished.
 
-Next actions:
+Actual checks: 21 focused DJ/session/steering/deck/mood/playlist tests passed; native timing harness passed automatic, held, continuous-release and endpoint checks; prior native envelope harness passed 404 samples. TV Lab 18 packaged successfully with the native loop/buffer safety changes. The Mobile interface compiled successfully. A later mobile-landscape-only button target CSS adjustment is present in source; no current Mobile APK has been packaged or installed with this Onyx work. Localhost fixture layouts were checked in all four themes at 393x820 and 1280x720, narrow Mobile 320x640 and landscape 844x390 without overflow. Add/create Playlist persisted the demonstrated track in the fixture library. Remote Right sent the crossfader's native action, and automatic cap movement was observed from about 28.6 to 38.8 percent using simulated native timing. This is not real device audio or backend authentication verification. A later landscape-only check confirmed the revised 844x390 layout still has no overflow and all visible enabled button targets are at least 48x48.
 
-- Validate real search, direct playback, downloads over network, offline reopening and notification controls on a phone. **Live catalog, streaming, lyric retrieval and network downloading have not been proven.**
-- Investigate/port WEB_REMIX PO-token handling if direct profiles fail in practice.
-- Test a larger real download: memory behavior, tag validation, interruption, retry and deletion.
-- Check lifecycle/audio focus (calls/headset), screen off, app swipe-away, and native background next on a real device.
-- Fix `SongRows` defined inside `App`: its component identity changes on each playback tick, causing list remounts. Move it out or make it a plain render helper. Native player updates arrive about every 750 ms.
-- Avoid duplicate IDs when adding songs to queue; native current-index lookup uses the first ID match, so intentional repeated entries need queue-entry IDs or deduplication.
-- Consider caching artwork/lyrics for saved songs, download cancellation and interrupted-download recovery.
-- Check cold-launch appearance and splash on a physical phone; current screenshot check covered the integrated home UI on the Android TV emulator only.
-- Add a portable Gradle wrapper to `android/` (not present yet), normal dependency installation/lockfile, and build instructions.
-- Restore the missing upstream wallpaper if retaining/building the desktop source.
-- Add `.gitignore` rules for new environment caches/build/test outputs before creating a Git repo or pushing anything. Root upstream `.gitignore` has not yet been extended for these new folders.
+Rendered preview files are in .device-test/lab/onyx: final-layout.png, four-themes.png, individual Mobile/TV images and layout-report.json. All previews use explicit demonstration tracks. No current Onyx build has been installed on phone or TV, and no public releases/feeds/sites were changed. Show the layout before installation as promised; preserve the private Lab workflow. Public deployment requires owner approval of a tested Lab candidate.
 
-## Build environment and useful commands
+---
 
-PowerShell blocks `npm.ps1`: use `npm.cmd`.
+# 29 November 2026 — Lab DJ repair and visual selection
 
-The environment's npm cache is readable but not writable. Registry networking is blocked. Helpers copied cached artifacts into the workspace and installed mobile packages from those cached tarballs:
+Public release freeze remains in force. No public apps, feeds, website or dashboard were published in this repair. The last successfully installed phone candidate was Lab 13; Mobile Lab 14 was built but never installed. TV Lab 15 now compiles and is saved privately, not installed. The TV was discovered and connected at 192.168.10.101:5555 (model Smart TV). Installation is held while the owner chooses a replacement DJ design. Production packages are untouched.
 
-```powershell
-node scripts/prepare-offline-cache.cjs --copy
-node scripts/install-mobile-offline.cjs
-npm.cmd run build --prefix mobile
-npm.cmd run test --prefix mobile
-```
+The owner rejected the first two-deck Studio implementation, could not find another reference, and requested five visual samples to choose from. Its React/CSS prototype was removed from mobile/src and retained only under ignored .device-test/rejected-studio. It is not connected to the current app. Five Mobile + TV concept boards were generated and displayed: 01 Onyx, 02 Aura, 03 Stage, 04 Pulse, 05 Pearl. Copies are in .device-test/lab/design-concepts-2026-11-29. They are proposals, not implemented screens. Wait for that selection before further DJ visual implementation or TV installation. The owner also requires a compact mobile DJ page without unnecessary scrolling and Add to Playlist directly from DJ playback.
 
-`mobile/package.json` currently pins direct registry tarball URLs and esbuild/rollup overrides used during offline setup. `mobile/package-lock.json` does **not** exist. The helper installed 60 packages. Standard `npm install` attempts failed on cache metadata/permissions; a normal network-enabled setup and lockfile should replace this workaround later.
+Current source retains independent music work: exact title-and-artist resolution of AI recording proposals; a separate resolved-recording mood review; no generic genre filler after mood rejection; per-mood user feedback; mood-preserving DJ continuation; cancellation checks after async resolution; and separate served-versus-listened history. Cached old DJ sets are invalidated with revision 5. The previous lightweight model demonstrably misclassified upbeat and romantic tracks as sad and invented recordings. The newly configured free-tier Flash model has not yet produced a successful checked mood set on the phone: live probes timed out or lost WebView responsiveness. Do not claim semantic recommendation quality or latency is resolved. Classifications are model judgments, not measured audio features. Keep App Check enforcement and all key restrictions intact. No billing was enabled.
 
-Android dependency resolution also needed a local Maven cache:
+The earlier Lab App Check failure was resolved with a Lab-only reCAPTCHA Android key configured for sideloaded distribution. Real AI requests then succeeded in Lab 10/11. The owner confirmed the English voice preview was audible. Actual native DJ crossfade was observed in Lab 11 (mixing true, transition to next song, mixing false). This does not verify the new four mixing styles or linked-TV behavior.
 
-```powershell
-python scripts/prepare-android-cache.py
-& 'C:\Users\baed\.gradle\wrapper\dists\gradle-9.3.1-bin\23ovyewtku6u96viwx3xl3oks\gradle-9.3.1\bin\gradle.bat' -p android :app:assembleDebug :app:assembleDebugAndroidTest --offline --no-daemon
-```
+Playlist mixing source now provides device/account/playlist-scoped preferences, 0–20 second overlaps, Smooth/Gentle/Rise/Dip volume envelopes, exact song-pair overrides, and a Play This Transition action. Mobile and TV saved/catalog playlist pages are wired to these settings. Native playback consumes the metadata, preserves it over Connect, distinguishes upcoming prepared/ready tracks, and publishes actual blend state. DJ has the same duration/styles. This is volume mixing, not tempo/beat matching, harmonic analysis, EQ/filter mixing, or a claim to exceed Spotify's feature set.
 
-- `.maven-offline/` exposes cached Maven artifacts using hard links/copies. Gradle settings use it when present.
-- `android/local.properties` points to workspace `.android-sdk/`. Android platform 36, build tools 36.0.0 and licenses were copied here because javac's ZIP handling of the original read-only SDK JAR paths failed with AccessDeniedException.
-- JDK: `C:\Program Files\Java\jdk-24`; Gradle 9.3.1.
-- Gradle warns local platform-tools is absent; build still succeeds. Use the original SDK adb for tests.
-- These caches are large and are **environment artifacts, not source**. Do not publish/commit them. Do not recursively delete/move any outside-workspace paths.
+DJ source also has current-song options and playlist selection/creation that work through the account library, plus Favorites, queue actions and actual artist/album navigation. They are not on the installed Lab 13 yet. Mobile artist-portrait resolution updates native artwork metadata without restarting audio. Hidden Home/Explore discovery requests are suspended while browsing the DJ/player routes.
 
-Device commands:
+Checks: 28 targeted tests passed (catalog identity, curated collections, DJ intent/session/mood review and playlist settings). A native Java harness checked 404 gain-envelope samples, monotonic gains, endpoints and equal-power midpoint. Both interfaces pass TypeScript compilation; TV Lab 15 and earlier Mobile Lab 14 package successfully. Local fixture rendering caught and fixed TV sheets being constrained by their page container; sheets now portal to the app root. The rejected TV Studio prototype filled 1280x720 and 1920x1080 without overflow after that fix. This is fixture layout evidence, not real TV playback verification. Compact mobile fixture still scrolled at 320x640 and slightly at 360x740; do not call the one-screen requirement finished. New visuals are pending owner choice.
 
-```powershell
-adb reconnect offline
-adb devices
-adb -s emulator-5562 install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb -s emulator-5562 install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb -s emulator-5562 shell pm grant com.heisbaed.cinemusic android.permission.POST_NOTIFICATIONS
-adb -s emulator-5562 shell am instrument -w com.heisbaed.cinemusic.test/com.heisbaed.cinemusic.VaultChecks
-```
+---
 
-## Processes potentially still running at checkpoint
+# 28 November 2026 — private Lab repair (active)
 
-- Vite: `http://127.0.0.1:5178`, exec session `15232`.
-- Chrome headless CDP: `http://127.0.0.1:9228`, browser PID `14736`; profile `.device-test/chrome-profile`, PID also saved in `.device-test/chrome.pid`.
-- Workspace test emulator: `emulator-5562`, launcher PID `12192`, QEMU PID `21428` at last check; PID recorded in `.device-test/emulator.pid`. ADB can intermittently show offline; `adb reconnect offline` restored it twice.
-- Fresh instrumentation APK build session `1439` is **complete, successful**.
-- Older Gradle/UI sessions mentioned in this conversation are complete unless noted above. No need to restart/source-import everything.
+Public deployment is frozen by the owner. Public Mobile/TV apps and update feeds stay at 0.1.19 until the owner explicitly approves a Lab candidate. See AGENTS.md and LAB-TESTING.md. Current private candidate: 0.1.20-lab.9/code9, package com.heisbaed.cinemusic.lab. No public APK/feed/website deployment was performed in this repair.
 
-The other emulator process started during a failed attempt to use the user's source TV AVD was stopped. Do not stop unrelated user emulators or edit their original AVDs.
+The owner signed into Lab and confirmed the English speech preview was audible. Lab has separate library/resume/Connect paths, disabled analytics and disabled public updates. Its Firebase app, package/signing-restricted client key and App Check registration are configured in ignored native inputs. Never print or commit these inputs.
 
-## Suggested next-session instruction
+Confirmed failures: community SEO playlists were used as genre recommendations on Home, Search and DJ; requests such as heartbreak were literal title searches; TV search queued all matching titles. Original-recording search also missed renamed artist channels. The inner rectangular search outline came from an overriding shared focus selector. DJ session state was not labeled consistently in the players.
 
-Read `PROGRESS.md`, then continue Cine music from the existing code. Native encrypted playback checks and local asset integration are complete. Prioritize phone/network validation; do not confuse local emulator checks with live catalog/streaming/download proof.
+Working source changes: curated genre/mood category retrieval; qualified individual recordings; a single identified recording followed by its actual radio instead of keyword-match queues; mood/activity intent and more-like-this; genre+mood requests require AI selection if no matching curated collection exists; supplemental verified-owner/renamed-channel search; truthful AI fallback. New Mobile/TV Home compositions, scoped search focus fix, dedicated DJ transport, persistent native speech, adjustable 0–12 second DJ crossfade with equal-power gains, session labels and real mixing state. The owner rejected the foreground album-tile DJ visual and large composer: latest candidate restores the central Cine emblem with moving artwork behind it and puts requests into an Ask DJ sheet. Title presentation removes upload/video labels while preserving actual versions. Mobile video sources use cached artist portraits in Cover/player views; TV artwork policy is preserved.
 
-## 2026-10-20 UI redesign checkpoint
+Actual checks: 16 targeted tests passed before the latest DJ composition rewrite; Mobile/TV interfaces and private native APK compile. Phone Home showed Afrobeats Now/Party rather than community instrumental/affirmation lists. Genre search displayed actual Asake/Olamide/BNXN/Davido tracks; 320/360 dp search checks had no inner focus outline or horizontal overflow. Source lookups ranked Diamond's Gidi first and Katika from Aika & Nahreel's channel first. TV Home/DJ were rendered with explicit local fixture data at 1280×720 and 1920×1080, without horizontal overflow; this is not TV device/audio verification.
 
-- Reworked Home toward an Apple Music editorial / Spotify playback direction: icon-matched midnight/violet palette, concise home intro, Kenya/East Africa playlist rail, perspective card depth, cover-art fallback cards, and fewer Home sections. Live playlist results are fetched from the existing catalog; if the network is unavailable, regional query cards remain usable and resolve a playlist when tapped.
-- Search bar now sticks while browsing results. Navigation is Home, Search, Library, Account; downloads live in Library. The account screen is a visual placeholder only because Firebase project/config creation is still blocked.
-- Player supports swipe-up from mini-player, swipe-down to collapse, horizontal artwork swipes to change track, draggable seek, and cycling Repeat off / all / one. Android native queue now receives repeat mode strings.
-- Song rows now render through a stable helper to avoid component remounts on frequent playback-state updates.
-- Reduced Innertube first-request delay by sending immediately with cached visitor data (refresh happens in background). Native resolver now tries Android profile first with shorter timeouts; download service resolves a stream when no URL was passed, and uses the Cine notification icon.
-- Updated native window/splash theme colors to the new UI palette and removed conflicting Android 12 splash attrs from the base activity theme.
-- `npm.cmd run build --prefix mobile` passed after the UI changes and `npm.cmd test --prefix mobile` passed (4 tests). Current offline Gradle debug + instrumentation APK build is running; it must complete before the updated APK is considered ready.
-- Emulator `emulator-5562` is available, but physical Galaxy S10+ `R58M34PT7SN` is currently absent from `adb devices`; prior home screenshot was inspected on Android TV emulator only. Emulator has no DNS/network, so live playlist art and playback could not be verified there. Do not claim physical-device validation for this iteration.
-- No packages or media were downloaded. Firebase CLI `login:list` showed a signed-in account earlier, but `firebase projects:list`/`projects:create` both failed with EPERM reading `C:\Users\baed\.config\configstore\firebase-tools.json`; no project was created and no auth backend is configured. Do not attempt to bypass filesystem policy; continue after access is available.
+Real Lab7 request heartbreak songs spoke an introduction, completed it and started logical by Olivia Rodrigo; a repeat request started Better Version by FLETCHER. Observed request-to-progress times were 12.146 and 10.484 seconds, including voice/source preparation, not benchmarks. Native track metadata retained the DJ session and 4-second mixing preference. Audible preview was owner-confirmed; narration events and advancing playback were observed.
 
-## Dashboard analytics follow-up
+OPEN ISSUE: Lab AI refinement reports a verification failure before an AI HTTP response is observed. Native CineDj failure logs were empty. A Lab-only redacted diagnostic event was added to identify the underlying SDK error; no token/header/config logging. The app accurately labels its catalog fallback. Do not claim AI curation is working until this is resolved and checked. No successful crossfade runtime or final Lab9 visual/portrait check is claimed yet. Lab9 installation/checks are in progress. Preserve user data; never install over the public package.
 
-- User requested Cine music analytics and a future dashboard view that can include stats from older apps as well. Keep one cross-app event model with app/platform attribution and session IDs so Cine music can be distinguished from legacy apps without double counting.
-- Proposed events: `session_start`, `session_heartbeat`, `session_end`, `page_view`, `media_start`, `media_progress`, `media_end`, plus app-specific playlist/download actions. Include `appId`, `appVersion`, `platform`, `sessionId`, timestamp, and privacy-safe content IDs. Do not upload email, raw account identifiers, or audio/download data.
-- Dashboard/UI work is not implemented yet. The analytics backend choice/config remains pending; auth project creation currently fails due Firebase CLI `EPERM` on the external configstore path noted above. Revisit after Firebase configuration can be provisioned, and then extend the existing Cine-verse dashboard to ingest old app telemetry as well as Cine music.
+---
+
+# 28 November 2026 — final query-preservation update 0.1.19
+
+- Source review caught a literal-query edge case: natural-language title/artist interpretation must not strip “by” from the upstream query (for example, a title containing that word). The original text is now retained; explicit structured fields still build their requested catalog query.
+- Version 0.1.19/code22 carries this correction on top of the complete 0.1.18 service/algorithm work. Both interfaces and native APKs compiled successfully. Source b1a3767a was pushed to codex/release-0.1.19. GitHub published v0.1.19 with separate Mobile/TV APKs, checksums and the report. Firebase Hosting reported successful deployment of the website, dashboard and both version-code-22 update feeds at cinemusic.web.app. No devices were installed or runtime checks performed. No device installation or runtime/automated checks are authorized.
+
+---
+
+# 28 November 2026 — 0.1.18 service/algorithm delivery
+
+- Owner requested deeper algorithm/service research, UI/button improvements, dashboard work and public updates. Do not install on devices. No automated or runtime verification is authorized; leave manual acceptance to the owner.
+- Implemented changes and primary research are recorded in SERVICE-REVIEW-0.1.18.md; release notes in RELEASE-0.1.18.md. Existing code/package/signing/private offline formats are preserved.
+- Search retrieval/intent/aliases/ranking, recommendation context and genre provenance, lyric request/parsing overhead, Connect seek coalescing, protected download recovery, cloud playlist conflict handling and telemetry integrity are addressed.
+- Native reCAPTCHA App Check is configured for the sideloaded app; paid billing was not enabled. Restricted DJ key remains ignored native build input. No live AI/speech success is claimed.
+- Added trusted TV media-browser integration and optional user-selected Cine music playback screensaver; Mobile has actual notification preferences/history. Shared selected/focus/input/button states improved.
+- Both interface bundles, Java/native APK packaging, dashboard TypeScript compilation and the website production build succeeded. Separate APKs, SHA-256 checksums and version-code-21 update feeds are prepared. Source commit 9ff49f00 was pushed; GitHub published v0.1.18 with separate APKs/checksums/report, and Firebase Hosting reported successful publication of the website and both update feeds.
+- No app launches, device installs, playback/offline/AI checks, screenshots, benchmarks or automated tests were run. Small read-only reported-title metadata lookups and configuration operations are documented separately from runtime verification.
+
+---
+
+# Cine music TV refinement and DJ configuration - 28 November 2026
+
+## Release 0.1.17 / code 20 - installed and published
+
+Implemented TV Home/focus/splash/DJ refinements, native AI App Check, reduced player/lyrics update work, realtime Connect command wake-up, original-recording search ranking and TV MediaSession/notification/widget integration. See RELEASE-0.1.17.md for exact scope and dependencies.
+
+GitHub secret alerts identify Firebase client API keys, including the DJ config committed in 0.1.16 and an older authentication key. Removed the DJ source JSON; created a package/signing/service-restricted replacement in ignored native build configuration; removed Firebase AI from the old shared key's allowlist while preserving its other Firebase services. Existing client-key alerts remain open; no claim of revocation or historical misuse audit. DJ-BUILD.md documents actual protections.
+
+Both web interfaces, native APKs and the landing page compile. Separate Mobile and TV 0.1.17 APKs installed successfully on R58M34PT7SN and 192.168.10.105:44323. Published both APKs and SHA256SUMS at https://github.com/heisbaed/linermusic/releases/tag/v0.1.17; the first upload attempt encountered a connection error and the retry succeeded. Firebase reported successful deployment of the landing page and separate code-20 update feeds at https://cinemusic.web.app. Source is on codex/release-0.1.17. No independent public-download checks, automated tests or new-build UI/playback/AI verification, as instructed. Device attestation/Play Console requirements and launcher media surfaces remain runtime dependencies.
+
+---
+
+# Cine music TV polish, playback preparation and Dj Cine - 28 November 2026
+
+## Release 0.1.16 / code 19
+
+Top TV navigation; personalized Home; denser shared layouts; idle full-art listening with a persistent bottom-left title; unboxed Lyrics and Up Next over blurred artwork; higher-resolution artwork and known artist fallback; theme-linked icons, logos and TV banners; next-song preparation independent of crossfade with fast-Next reuse; Dj Cine with configured Firebase AI Logic and installed-device narration.
+
+Both web interfaces, native APKs and the landing page compile. Mobile and TV 0.1.16 were installed successfully via ADB on R58M34PT7SN and 192.168.10.105:44323. Published both APKs and SHA256SUMS at https://github.com/heisbaed/linermusic/releases/tag/v0.1.16. Deployed the landing page and separate version-code-19 update feeds to https://cinemusic.web.app. Publishing/deployment tools reported success; no independent download or runtime checks were performed. No new-build UI/playback/AI tests or screenshots, per the owner's instruction. Paid billing remains disabled by this work. See RELEASE-0.1.16.md for exact behavior and dependencies.
+
+---
+
+# Cine music UI and recommendation follow-up - 27 November 2026
+
+## Release 0.1.15 / code 18
+
+Expanded this release after the owner supplied Liked Songs screenshots and requested a Spotify reference review: matched recording/artist genre metadata warms in the background, both apps expose library-derived horizontal categories, and generation uses the current song rather than unrelated favorites/history. Mobile song rows and controls are flatter/denser. TV lists/detail pages, Home shortcuts, full-screen cover art and concentrated glass surfaces were rebuilt. Native widget layout uses a clear three-control transport. Library Settings shortcut is mobile-only as explicitly corrected.
+
+The phone screenshot and Spotify reference review were explicitly authorized. No automated tests or new-build functionality checks. Only compilation and installation status will be reported as confirmed. RELEASE-0.1.15.md records metadata coverage and verification limits.
+
+---
+
+# Cine music follow-up repair - 27 November 2026
+
+## Release 0.1.15 / code 18
+
+Daily Mix daily/refresh rotation; broader search retrieval; seed-anchored recommendations; cached catalog genre enrichment; compact mobile Liked Songs and direct mobile Library Settings; dense TV browsing and full-screen artwork; redesigned native widget. See RELEASE-0.1.15.md for implementation and verification limits.
+
+Owner explicitly limited Library Settings placement to mobile. The unrelated TV-title report remains excluded. Only the old screenshots and Spotify reference view were inspected; no automated tests or functional verification of the new build.
+
+---
+
+# Cine music repair progress - 27 November 2026
+
+## Release 0.1.14 / code 17
+
+Offline Media3 decoding, container screening before download completion, truthful playlist download readiness, remembered Liked Songs sorting and genre/type filters, synced genre labels, four runtime-selectable launcher icons, and in-screen updater progress/install controls. See RELEASE-0.1.14.md.
+
+Only compilation/package work is authorized; no runtime tests or device verification. Existing damaged downloads are not repaired automatically. All four icon directions were approved for user selection. The unrelated TV-title report was explicitly withdrawn and excluded.
+
+---
+
+# Cine music repair progress - 20 November 2026
+
+## Release 0.1.13 / code 16
+
+Separate TV and mobile builds contain Smart Shuffle context cancellation, bounded session lyrics caching, TV lyric rendering improvements, shared Connect media notification/widget state, one fresh source-session retry for rejected audio URLs, private last-failure diagnostics, and platform validation for updates. See RELEASE-0.1.13.md for evidence and limits.
+
+The reported evening playback error was not reproduced; the same song played during diagnosis. This is not a claim that all playback failures are resolved. No automated test suites were run. Full OTA installation and extended TV performance remain unverified.
+
+---
+# Cine music release progress � 15 November 2026
+
+## Release 0.1.8 / code 11
+
+Separate mobile and TV APKs use dedicated interfaces, launcher entries, labels and update feeds. Existing package identity and signing are retained on each platform to preserve accounts and installation data.
+
+- Mobile Connect replaces the top-bar Lyrics action. The lyrics preview remains available. Existing playback positions and layout were preserved in rendered checks before the final build.
+- TV keeps its top-bar tabs and has a slimmer seven-control mini-player. The direct Queue Back/focus path was adjusted.
+- TV Smart Shuffle cycles Off, Shuffle and Smart Shuffle using the existing recommendation engine, with a distinct sparkles icon.
+- Native private artwork cache persists across launches, with 64 MB mobile and 32 MB TV limits. TV WebView no-cache mode was removed. Cache clearing continues to preserve encrypted music downloads.
+- Unboxed animated pink emblem, Cine music wordmark and By Osborne's Digital Solutions footer. Startup follows application readiness.
+- Connect supports device ownership, remote controls and offline phone listening with reconnection.
+- Landing page presents separate mobile and TV downloads with sizes/checksums. OTA feeds are /ota/manifest.json for mobile and /ota/tv-manifest.json for TV.
+
+## Verification and limits
+
+105 unit tests, eight core rendered groups and twelve smart-feature groups passed earlier. The TV chat verified actual audio ownership, transfer, remote pause/seek/next and offline/reconnection on the prior Connect preview. Both separate APK builds succeeded and installation commands returned Success on phone and TV.
+
+The owner explicitly requested stopping all tests to conserve quota. No further testing is being performed. Final artwork caching, TV Smart Shuffle and Queue focus restoration remain unverified on devices. Final splash appearance and the complete OTA download-to-install cycle are also unverified. Do not claim complete end-to-end verification.
+
+Song-specific social previews remain skipped at the owner's request. Generic site previews and song browser links are present. Existing debug signing is retained for update compatibility.
+
+## Artifacts
+
+- releases/Cine-Music-Mobile-0.1.8.apk
+- releases/Cine-Music-TV-0.1.8.apk
+- releases/SHA256SUMS.txt
+- Source branch release/0.1.8
+- Public site https://cinemusic.web.app
+
+Separate platform web builds are available through npm run build:mobile and npm run build:tv in mobile. Native packaging selects cinePlatform=mobile or cinePlatform=tv with cineAssetsDir pointing to the corresponding web output.
+
+Publication is being completed. No further testing is authorized. The reported mobile layout regression was traced to platform-bundle CSS ordering. CineApp now imports its canonical theme/layout styles after component styles, and the corrected mobile APK is being installed.
+
+## Signalroom analytics
+
+First-party, privacy-safe analytics were added for the mobile app, Android TV and landing page. Events are coarse counts and labels only: no search text, song titles, artwork URLs or device identifiers are uploaded. Events are written idempotently through Firebase RTDB REST to `/analytics/<surface>/events/<id>` with server timestamps and a local retry queue.
+
+- `mobile/src/analytics.ts` initializes a fresh session per launch, tracks app opens, installs/version changes, heartbeats, page views, playback start/pause/resume/skip/complete, downloads, search counts, radio, lyrics, theme, Connect pairing/selection, sign-in/out and OTA checks.
+- `MainActivity` exposes `appVersion()` through the existing native bridge so release versions can be grouped.
+- `landing page web/src/lib/telemetry.ts` records landing page views and APK download clicks; `/dashboard` is an admin-only REST/polling analytics view in `src/pages/Dashboard.tsx`.
+- `database.rules.json` adds a validated public-write/admin-read analytics node with a timestamp index. The rules were deployed to `cinemusic-1-default-rtdb`; unauthenticated analytics reads correctly return HTTP 401.
+- Landing hosting was deployed to `https://cinemusic.web.app`; `/dashboard` returns the SPA shell and `/firebase-config.json` is publicly readable.
+
+Type checks, 105 unit tests and production builds pass for both `mobile` and `landing page web`. No device testing was performed, per the owner's testing freeze.
+
+## Release 0.1.9 / code 12
+
+Published via the existing OTA feeds on 15 November 2026.
+
+- Mobile and TV APKs rebuilt from the platform web bundles with Signalroom analytics included and verified inside the packaged assets.
+- GitHub release: https://github.com/heisbaed/linermusic/releases/tag/v0.1.9
+- Live feeds: https://cinemusic.web.app/ota/manifest.json and https://cinemusic.web.app/ota/tv-manifest.json
+- Landing download links, sizes, checksums and version copy were updated and hosting redeployed.
+- No device update was performed. Android will show its installer confirmation when an installed 0.1.8 app receives the 0.1.9 update.
+
+## Release 0.1.10 / code 13
+
+Published via the existing OTA feeds on 15 November 2026.
+
+- Mobile and TV check for updates automatically five seconds after launch and only open the update prompt when the manifest version code is newer.
+- The check reuses the validated manifest fetch in `UpdateActivity`; up-to-date launches remain silent and network failures are ignored.
+- Manual `Settings > About > Check for updates` remains available.
+- GitHub release: https://github.com/heisbaed/linermusic/releases/tag/v0.1.10
+- Live feeds: https://cinemusic.web.app/ota/manifest.json and https://cinemusic.web.app/ota/tv-manifest.json
+- Landing hosting was redeployed with 0.1.10 download links, sizes and checksums.
+- Users on 0.1.8 or 0.1.9 must update once manually because those builds do not contain the launch check. Android still requires installer confirmation.
+- No device testing was performed, per the owner's testing freeze.
+
+## Release 0.1.11 / code 14
+
+Published via the existing OTA feeds on 15 November 2026.
+
+- Fixed playback analytics so a new track is counted as `play` rather than `resume` when native playback passes through a transient paused state.
+- Fixed search analytics so settled Browse typing is counted once per query without requiring Enter.
+- Fixed download analytics by reconciling persisted download state on launch and foreground, restoring completions lost while the app was backgrounded or closed.
+- Dashboard downloads KPI now separates started and completed downloads.
+- Mobile and TV APKs rebuilt from the platform web bundles with the analytics fixes verified inside the packaged assets.
+- GitHub release: https://github.com/heisbaed/linermusic/releases/tag/v0.1.11
+- Live feeds: https://cinemusic.web.app/ota/manifest.json and https://cinemusic.web.app/ota/tv-manifest.json
+- Landing hosting was redeployed with 0.1.11 download links, sizes and checksums.
+- No device testing was performed, per the owner's testing freeze.
+
+## Release 0.1.12 / code 15
+
+Published via the existing OTA feeds on 15 November 2026.
+
+- Fixed the update screen reopening on every launch by comparing the manifest against the installed package version at runtime.
+- Automatic updates now show a dismissible in-app prompt instead of opening a persistent update screen; choosing Later suppresses that version.
+- Successful installs clear the cached update APK and update notification.
+- Mobile and TV APKs rebuilt from the platform web bundles with the update-flow fix verified in the packaged bytecode.
+- GitHub release: https://github.com/heisbaed/linermusic/releases/tag/v0.1.12
+- Live feeds: https://cinemusic.web.app/ota/manifest.json and https://cinemusic.web.app/ota/tv-manifest.json
+- Landing hosting was redeployed with 0.1.12 download links, sizes and checksums.
+- No device testing was performed, per the owner's testing freeze.
+
+## 29 November 2026 - production 0.1.20 / code 23
+
+Owner authorization: the final-production request supersedes the earlier Lab-only publication hold. The owner also explicitly approved non-Google-store production APK verification, while retaining App Check and the package restriction.
+
+Implemented:
+- Bounded streaming ranges in Media3, including continuation and seeking. TV Lab's saved error identified Adenuga (feat. Qing Madi), Joeboy (IkoIKcuq3ic), HTTP 403 after two retries. The resolver probe and player now use compatible bounded requests.
+- Fresh-link invalidation/recovery and conservative same-recording alternatives; current playback position and pause intent survive retry. Generic per-client unavailable replies no longer veto independent supported profiles. DJ sessions skip only a bounded number of failed recordings.
+- Prepared A/B overlap starts before the outgoing track ends; a paused/buffering incoming deck does not consume the fade clock. Measured beat/tempo/entry cues, pitch-preserving rate matching, bass handover, peak guard and real PCM output meters. Entry cueing is confidence-based, not semantic detection of every video intro.
+- Narration is prepared without stopping music, ducks both decks and falls back to installed speech. Longer non-blocking preparation window; More-talk/voice changes update actual queue metadata. Samsung engines with supported languages but no named voices can synthesize cached introductions.
+- Connect adopts the owned session before publishing restored state, preserves playing/paused intent, and starts selections on the current owner without waiting behind cloud polling.
+- App-wide queue dragging/long-press, TV remote move/place, themed route/sheet motion and reduced-motion behavior. Existing Onyx design preserved.
+- Production APK distribution verification uses the approved replacement package-restricted key; no debug provider is included in production. The previous key is retained privately for rollback, and no native key or debug token is committed.
+
+Actual verification:
+- Both separate production interfaces passed TypeScript/Vite compilation; both native APKs built and installed successfully over existing production apps without removing data. Package com.heisbaed.cinemusic, version 0.1.20, code 23; correct Mobile and TV labels confirmed.
+- 48 focused JavaScript tests across 12 files passed during this repair pass; route/queue fixtures covered narrow/standard mobile, landscape, TV and the four themes. This is not an exhaustive device check of every application screen.
+- Native TV checks passed: real deck alternation, pitch-preserving tempo, bass/metering, bounded ranges across four chunks, exact bytes at boundaries, finite-range seeking, recording identity/restriction safety, and restored Connect intent.
+- The actual TV recording that failed with 403 played, progressed beyond 13 seconds, sought to 147 seconds and overlapped into Magixx's All Over for approximately eight seconds. Both actual deck meter signals were observed during the overlap.
+- Final TV selection selected Adenuga promptly, advanced playback while djSpeaking was true, and completed the introduction. The Samsung phone's dedicated installed cached-narration test generated an introduction and observed actual MediaPlayer start/completion successfully.
+- Production App Check requests returned valid tokens on both devices after configuration propagation. Tokens were not printed or committed.
+- Pure Java signal regression detected the entrance after a four-second non-silent test opening at 4.185 seconds; tempo/noise/variable-tempo gates passed.
+- Landing/download pages and dashboard compiled; static home/experience/download pages prerendered. OTA manifests contain exact platform APK sizes and SHA-256 hashes.
+
+Limits retained honestly:
+- Free online speech quota was exhausted during an earlier natural-voice request; installed speech is the working fallback. Unlimited generated online voices are not promised. No new billing enabled.
+- Successful native start/completion and output measurements do not establish that a person heard either device during this pass. Earlier owner-heard Lab speech is separate evidence.
+- Remote sources can still be removed, restricted, rate-limited or unreachable. Recovery is bounded; no promise of universal source availability or reproduction of every historical crash.
+- Full every-screen visual acceptance, interrupted offline-download testing and the Android installer permission-return path were not rerun during this final pass. Existing code for those flows is included; do not infer a new end-to-end check from an APK build.
+- Publication result is recorded below after GitHub and Hosting complete.

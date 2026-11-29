@@ -1,14 +1,18 @@
 {
   "name": "cine-music-mobile",
-  "version": "0.1.0",
+  "version": "0.1.20",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "build:mobile": "tsc --noEmit && vite build --mode mobile --outDir ../android/build/web-mobile",
+    "build:tv": "tsc --noEmit && vite build --mode tv --outDir ../android/build/web-tv",
     "test": "vitest run"
   },
   "dependencies": {
+    "firebase": "13.4.0",
+    "qrcode-generator": "1.4.4",
     "react": "https://registry.npmjs.org/react/-/react-18.3.1.tgz",
     "react-dom": "https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz"
   },

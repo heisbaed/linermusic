@@ -32,12 +32,22 @@ final class OfflineVault {
     }
     private String filename(String id) throws Exception {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
-        StringBuilder result = new StringBuilder(); for (byte b : digest) result.append(String.format("%02x", b & 255));
-        return result.toString();
+        char[] result = new char[digest.length * 2];
+        char[] hex = "0123456789abcdef".toCharArray();
+        for (int index = 0; index < digest.length; index++) { result[index * 2] = hex[(digest[index] & 255) >>> 4]; result[index * 2 + 1] = hex[digest[index] & 15]; }
+        return new String(result);
     }
     private File audio(String id) throws Exception { return new File(directory, filename(id) + ".cine"); }
     private File metadata(String id) throws Exception { return new File(directory, filename(id) + ".json"); }
-    boolean contains(String id) { try { return audio(id).isFile() && metadata(id).isFile(); } catch (Exception error) { return false; } }
+    boolean contains(String id) {
+        try { return validEntry(id,new JSONObject(new String(java.nio.file.Files.readAllBytes(metadata(id).toPath()),StandardCharsets.UTF_8))); }
+        catch (Exception error) { return false; }
+    }
+    private boolean validEntry(String id,JSONObject record)throws Exception {
+        long size=record.optLong("downloadBytes",-1);
+        // Format v1: one IV-length byte, 12-byte IV, ciphertext and 16-byte GCM tag.
+        return id.equals(record.optString("id"))&&size>0&&size<=MAX_BYTES&&audio(id).isFile()&&audio(id).length()==size+29;
+    }
     interface Progress { void update(long read, long total) throws Exception; }
     void store(JSONObject track, InputStream input, long total, Progress progress) throws Exception {
         store(track, input, total, progress, this, () -> {});
@@ -51,16 +61,22 @@ final class OfflineVault {
         try {
             try (FileOutputStream output = new FileOutputStream(partial)) {
                 output.write(cipher.getIV().length); output.write(cipher.getIV());
-                byte[] buffer = new byte[32 * 1024]; long read = 0; int count;
+                byte[] buffer = new byte[64 * 1024]; long read = 0; int count;
+                ByteArrayOutputStream header = new ByteArrayOutputStream(16);
                 while ((count = input.read(buffer)) != -1) {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Download cancelled");
                     read += count;
+                    if (header.size() < 16) header.write(buffer, 0, Math.min(count, 16 - header.size()));
                     if (read > MAX_BYTES) throw new IOException("This track is too large for offline playback (64 MB limit).");
                     byte[] encrypted = cipher.update(buffer, 0, count);
                     if (encrypted != null) output.write(encrypted);
                     progress.update(read, total);
                 }
                 if (read == 0 || (total > 0 && read != total)) throw new IOException("Download was incomplete. Please retry.");
+                byte[] signature = header.toByteArray();
+                boolean mp4 = signature.length >= 12 && signature[4] == 'f' && signature[5] == 't' && signature[6] == 'y' && signature[7] == 'p';
+                boolean webm = signature.length >= 4 && (signature[0] & 255) == 0x1a && (signature[1] & 255) == 0x45 && (signature[2] & 255) == 0xdf && (signature[3] & 255) == 0xa3;
+                if (!mp4 && !webm) throw new IOException("The source did not return a supported audio file. Please retry.");
                 output.write(cipher.doFinal()); output.getFD().sync();
                 track.put("downloadBytes", read); track.put("downloadedAt", System.currentTimeMillis());
             }
@@ -77,17 +93,22 @@ final class OfflineVault {
     }
     byte[] open(String id) throws Exception {
         File file = audio(id);
-        if (file.length() > MAX_BYTES + 64) throw new IOException("Offline file is invalid");
+        if (!contains(id)) throw new IOException("This offline file is incomplete. Download the song again.");
         try (FileInputStream input = new FileInputStream(file)) {
             int ivSize = input.read(); if (ivSize != 12) throw new IOException("Offline file is invalid");
             byte[] iv = new byte[ivSize]; new DataInputStream(input).readFully(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
             cipher.updateAAD(id.getBytes(StandardCharsets.UTF_8));
-            ByteArrayOutputStream encrypted = new ByteArrayOutputStream();
-            byte[] buffer = new byte[32 * 1024]; int count;
-            while ((count = input.read(buffer)) != -1) encrypted.write(buffer, 0, count);
-            return cipher.doFinal(encrypted.toByteArray());
+            byte[] clear = new byte[(int)file.length()-29],buffer = new byte[64 * 1024];
+            try {
+                int count,written=0;
+                while((count=input.read(buffer))!=-1)written+=cipher.update(buffer,0,count,clear,written);
+                written+=cipher.doFinal(clear,written);
+                if(written!=clear.length)throw new IOException("Offline file size is invalid");
+                return clear;
+            }catch(Exception error){java.util.Arrays.fill(clear,(byte)0);throw error;}
+            finally{java.util.Arrays.fill(buffer,(byte)0);}
         }
     }
     synchronized JSONArray list() {
@@ -95,8 +116,12 @@ final class OfflineVault {
         if (files != null) for (File file : files) {
             try {
                 JSONObject track = new JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-                if (contains(track.getString("id"))) {
-                    track.put("storageBytes", audio(track.getString("id")).length() + file.length());
+                if (validEntry(track.getString("id"),track)) {
+                    long audioSize = audio(track.getString("id")).length();
+                    long metadataSize = file.length();
+                    long storageBytes = audioSize + metadataSize;
+                    track.put("storageBytes", storageBytes);
+                    track.put("audioBytes", audioSize);
                     result.put(track);
                 }
             } catch (Exception ignored) { /* A damaged metadata file must not hide the rest of the library. */ }

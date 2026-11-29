@@ -11,3 +11,11 @@ mobile/node_modules/
 mobile/dist/
 node_modules/
 *.log
+android/dj-firebase.local.json
+
+.release-source/
+releases/
+android/local.properties
+landing page web/node_modules/
+landing page web/dist/
+*.private.json

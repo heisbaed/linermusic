@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:angle="315"
+                android:startColor="#FDE7F1"
+                android:centerColor="#F9C5DC"
+                android:endColor="#F3A5CB" />
+            <size android:width="320dp" android:height="180dp" />
+        </shape>
+    </item>
+    <item android:gravity="center" android:width="124dp" android:height="124dp" android:drawable="@drawable/cine_splash_logo" />
+</layer-list>

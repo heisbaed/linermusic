@@ -15,6 +15,9 @@ public class DownloadService extends Service {
     static volatile DownloadService instance;
     private static final Map<String, Job> JOBS = new LinkedHashMap<>();
     private static boolean loaded;
+    private static final ScheduledExecutorService outbox=Executors.newSingleThreadScheduledExecutor();
+    private static ScheduledFuture<?> saveTask,publishTask;
+    // One active transfer at a time so a bulk download does not saturate the connection.
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean closed;
     private int lastStartId;
@@ -31,7 +34,7 @@ public class DownloadService extends Service {
         final String sourceUrl;
         String status = "queued", error = "";
         int progress;
-        long bytes, totalBytes, lastProgress;
+        long bytes, totalBytes, lastProgress, transferStarted;
         volatile boolean stopped;
         volatile HttpURLConnection connection;
         Job(JSONObject source) throws Exception {
@@ -40,7 +43,7 @@ public class DownloadService extends Service {
         }
         JSONObject snapshot() {
             return Events.json("id", id, "track", track, "status", status, "progress", progress, "bytes", bytes,
-                "totalBytes", totalBytes, "error", error, "restartOnResume", true);
+                "totalBytes", totalBytes, "bytesPerSecond", transferStarted > 0 ? bytes * 1000 / Math.max(1, SystemClock.elapsedRealtime() - transferStarted) : 0, "error", error, "restartOnResume", true);
         }
     }
     private static synchronized void loadJobs(Context context) {
@@ -61,8 +64,12 @@ public class DownloadService extends Service {
         } catch (Exception ignored) {}
     }
     private static synchronized void persist(Context context) {
-        JSONArray saved = new JSONArray(); for (Job job : JOBS.values()) if (!"completed".equals(job.status)) saved.put(job.snapshot());
-        context.getSharedPreferences("cine_downloads", MODE_PRIVATE).edit().putString("jobs", saved.toString()).apply();
+        if(saveTask!=null)saveTask.cancel(false);
+        Context app=context.getApplicationContext();
+        saveTask=outbox.schedule(()->{
+            JSONArray saved=jobSnapshot();
+            app.getSharedPreferences("cine_downloads",MODE_PRIVATE).edit().putString("jobs",saved.toString()).apply();
+        },75,TimeUnit.MILLISECONDS);
     }
     static synchronized JSONArray jobs(Context context) {
         loadJobs(context);
@@ -78,11 +85,18 @@ public class DownloadService extends Service {
         }
         JSONArray result = new JSONArray(); for (Job job : JOBS.values()) result.put(job.snapshot()); return result;
     }
-    private static void publishJobs(Context context) { Events.send(context, "downloadJobs", Events.json("items", jobs(context))); }
+    private static synchronized JSONArray jobSnapshot() {
+        JSONArray result = new JSONArray(); for (Job job : JOBS.values()) if (!"completed".equals(job.status)) result.put(job.snapshot()); return result;
+    }
+    private static synchronized void publishJobs(Context context) {
+        if(publishTask!=null)publishTask.cancel(false);
+        Context app=context.getApplicationContext();
+        publishTask=outbox.schedule(()->Events.send(app,"downloadJobs",Events.json("items",jobSnapshot())),100,TimeUnit.MILLISECONDS);
+    }
     private static void publishJob(Context context, Job job) {
         JSONObject state;
         synchronized (DownloadService.class) { if (JOBS.get(job.id) != job) return; state = job.snapshot(); }
-        Events.send(context, "downloadProgress", state); publishJobs(context);
+        Events.send(context, "downloadProgress", state);
     }
     static boolean isWifiConnected(Context context) {
         try {
@@ -111,7 +125,35 @@ public class DownloadService extends Service {
         loadJobs(context); Job job = JOBS.get(id);
         return job != null && ("paused".equals(job.status) || "failed".equals(job.status)) ? job.track.toString() : null;
     }
+    static synchronized JSONArray resumableTracks(Context context, JSONArray ids) {
+        loadJobs(context); JSONArray tracks = new JSONArray();
+        for (int index = 0; index < ids.length(); index++) {
+            Job job = JOBS.get(ids.optString(index));
+            if (job != null && ("paused".equals(job.status) || "failed".equals(job.status))) tracks.put(job.track);
+        }
+        return tracks;
+    }
+    static void pauseAll(Context context) {
+        List<HttpURLConnection> connections = new ArrayList<>();
+        synchronized (DownloadService.class) {
+            loadJobs(context);
+            for (Job job : JOBS.values()) if ("queued".equals(job.status) || "downloading".equals(job.status)) {
+                job.stopped = true; job.status = "paused"; job.progress = 0; job.bytes = 0;
+                if (job.connection != null) connections.add(job.connection);
+            }
+            persist(context);
+        }
+        for (HttpURLConnection connection : connections) connection.disconnect();
+        publishJobs(context);
+    }
     static synchronized void forget(Context context, String id) { loadJobs(context); JOBS.remove(id); persist(context); }
+    static synchronized void prioritize(Context context, String id) {
+        loadJobs(context);
+        Job job = JOBS.get(id);
+        if (job == null || !"queued".equals(job.status)) return;
+        Map<String, Job> reordered = new LinkedHashMap<>(); reordered.put(id, job); reordered.putAll(JOBS);
+        JOBS.clear(); JOBS.putAll(reordered); persist(context); publishJobs(context);
+    }
     void enforceWifi() {
         if (closed || !wifiOnly(this) || isWifiConnected(this)) return;
         List<String> ids = new ArrayList<>();
@@ -128,19 +170,29 @@ public class DownloadService extends Service {
         lastStartId = startId;
         startForeground(2, notification("Preparing your download", 0));
         try {
-            JSONObject track = new JSONObject(intent.getStringExtra("track")); String id = track.getString("id");
-            Job job;
+            if (intent == null) { drainQueue(); return START_NOT_STICKY; }
+            JSONArray tracks = intent.hasExtra("tracks") ? new JSONArray(intent.getStringExtra("tracks")) : new JSONArray().put(new JSONObject(intent.getStringExtra("track")));
+            boolean resume = intent.getBooleanExtra("resume", false);
+            boolean waitingForWifi = wifiOnly(this) && !isWifiConnected(this);
+            OfflineVault vault = new OfflineVault(this);
             synchronized (DownloadService.class) {
-                jobs(this); Job existing = JOBS.get(id);
-                if (existing != null && !"failed".equals(existing.status) && (!intent.getBooleanExtra("resume", false) || !"paused".equals(existing.status))) {
-                    publishJob(this, existing); finishIfIdle(); return START_NOT_STICKY;
+                loadJobs(this);
+                for (int index = 0; index < tracks.length(); index++) {
+                    JSONObject track = tracks.optJSONObject(index);
+                    if (track == null) continue;
+                    String id = track.optString("id");
+                    if (id.isEmpty() || id.length() > 256 || vault.contains(id)) continue;
+                    Job job = JOBS.get(id);
+                    if (job != null && ("downloading".equals(job.status) || "queued".equals(job.status) || ("paused".equals(job.status) && !resume))) continue;
+                    if (job == null) { job = new Job(track); JOBS.put(id, job); }
+                    job.status = waitingForWifi ? "paused" : "queued";
+                    job.error = waitingForWifi ? "Waiting for Wi-Fi. Connect and resume." : "";
                 }
-                job = new Job(track); JOBS.put(id, job); persist(this);
+                persist(this);
             }
-            if (wifiOnly(this) && !isWifiConnected(this)) { cancel(this, id, true, "Wi-Fi-only downloads are enabled. Connect to Wi-Fi and resume."); finishIfIdle(); return START_NOT_STICKY; }
-            publishJob(this, job); inFlight++;
-            worker.execute(() -> download(job));
-        } catch (Exception error) { finishIfIdle(); }
+            publishJobs(this);
+        } catch (Exception error) { Events.send(this, "downloadError", Events.json("message", "Some songs could not be queued. Retry from Downloads.")); }
+        drainQueue();
         return START_NOT_STICKY;
     }
     private void download(Job job) {
@@ -149,14 +201,54 @@ public class DownloadService extends Service {
             if (closed || job.stopped) return;
             if (wifiOnly(this) && !isWifiConnected(this)) { cancel(this, job.id, true, "Connect to Wi-Fi and resume."); return; }
             String url = job.sourceUrl;
-            if (url.isEmpty()) url = StreamResolver.resolve(job.id, () -> closed || job.stopped, connection -> job.connection = connection);
+            if (url.isEmpty()) url = StreamResolver.resolveTrack(job.track, job.track.optString("downloadQuality","auto"), () -> closed || job.stopped, connection -> job.connection = connection);
             if (closed || job.stopped) return;
             if (wifiOnly(this) && !isWifiConnected(this)) { cancel(this, job.id, true, "Connect to Wi-Fi and resume."); return; }
             if (!new URL(url).getHost().endsWith(".googlevideo.com")) throw new IOException("Unsupported audio address");
+            for(int attempt=0;;attempt++) {
+                try { transfer(job,vault,url);break; }
+                catch(AudioDownloadStream.HttpFailure rejected) {
+                    if(attempt>0||(rejected.status!=403&&rejected.status!=410)||closed||job.stopped)throw rejected;
+                    StreamResolver.invalidate(job.id);
+                    url=StreamResolver.resolveTrack(job.track,job.track.optString("downloadQuality","auto"),()->closed||job.stopped,connection->job.connection=connection);
+                }
+            }
+            NotificationHub.downloaded(this, job.track);
+            Events.send(this, "downloads", Events.json("items", vault.list())); publishJob(this, job); publishJobs(this);
+        } catch (Exception error) {
+            synchronized (DownloadService.class) {
+                if (closed || job.stopped) return;
+                StreamResolver.invalidate(job.id);
+                job.status = "failed"; job.bytes = 0; job.progress = 0;
+                job.error = error.getMessage() == null ? "Download failed. Please retry." : error.getMessage(); persist(this);
+            }
+            publishJob(this, job); publishJobs(this); Events.send(this, "downloadError", Events.json("id", job.id, "message", job.error));
+        } finally {
+            if (job.connection != null) job.connection.disconnect(); job.connection = null;
+            handler.post(() -> { inFlight--; drainQueue(); });
+        }
+    }
+    /**
+     * When a transfer finishes (or the service is asked to start while another is in flight),
+     * Pick the oldest explicitly queued job. Paused/failed jobs require Resume/Retry.
+     * If nothing is pending, stop the service so it does not keep the device awake.
+     */
+    private void transfer(Job job,OfflineVault vault,String url)throws Exception {
             JSONObject track = new JSONObject(job.track.toString()); track.put("offline", true);
+            long existingLength = 0;
             try (AudioDownloadStream input = new AudioDownloadStream(url, () -> closed || job.stopped, connection -> job.connection = connection)) {
                 long total = input.length();
-                synchronized (DownloadService.class) { if (job.stopped) return; job.status = "downloading"; job.totalBytes = total; job.progress = 0; persist(this); }
+                long free=new StatFs(getNoBackupFilesDir().getAbsolutePath()).getAvailableBytes();
+                if(total>0&&free<total+16L*1024*1024)throw new IOException("Not enough free space. Remove some downloads or free device storage and retry.");
+                synchronized (DownloadService.class) {
+                    if (job.stopped) return;
+                    job.status = "downloading";
+                    job.totalBytes = total;
+                    job.progress = 0;
+                    job.bytes = 0;
+                    job.transferStarted = SystemClock.elapsedRealtime();
+                    persist(this);
+                }
                 publishJob(this, job);
                 vault.store(track, input, total, (read, length) -> {
                     if (closed || job.stopped) throw new InterruptedIOException("Download stopped");
@@ -167,28 +259,36 @@ public class DownloadService extends Service {
                         if (now - job.lastProgress < 500) return;
                         job.lastProgress = now; job.progress = length > 0 ? (int)Math.min(99, read * 100 / length) : -1;
                     }
-                    if (wifiOnly(this) && !isWifiConnected(this)) { cancel(this, job.id, true, "Connect to Wi-Fi and resume."); throw new InterruptedIOException("Wi-Fi disconnected"); }
+                    if (wifiOnly(this) && !isWifiConnected(this)) { cancel(this, job.id, true, "Wi-Fi disconnected"); throw new InterruptedIOException("Wi-Fi disconnected"); }
                     publishJob(this, job);
                     ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(2, notification(track.optString("title"), job.progress));
                 }, DownloadService.class, () -> {
                     job.status = "completed"; job.progress = 100; job.bytes = job.totalBytes = track.optLong("downloadBytes"); persist(this);
                 });
             }
-            Events.send(this, "downloads", Events.json("items", vault.list())); publishJob(this, job);
-        } catch (Exception error) {
-            synchronized (DownloadService.class) {
-                if (closed || job.stopped) return;
-                StreamResolver.invalidate(job.id);
-                job.status = "failed"; job.bytes = 0; job.progress = 0;
-                job.error = error.getMessage() == null ? "Download failed. Please retry." : error.getMessage(); persist(this);
-            }
-            publishJob(this, job); Events.send(this, "downloadError", Events.json("id", job.id, "message", job.error));
-        } finally {
-            if (job.connection != null) job.connection.disconnect(); job.connection = null;
-            handler.post(() -> { inFlight--; finishIfIdle(); });
-        }
     }
-    private void finishIfIdle() { if (inFlight <= 0) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(lastStartId); } }
+    private void drainQueue() {
+        final Job next;
+        synchronized (DownloadService.class) {
+            if (inFlight > 0) return; // a transfer is already running; wait for it to finish
+            Job candidateFound = null;
+            for (Job candidate : JOBS.values()) {
+                if ("queued".equals(candidate.status)) {
+                    candidateFound = candidate; candidate.stopped = false; candidate.status = "downloading"; break;
+                }
+            }
+            if (candidateFound == null) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelfResult(lastStartId);
+                return;
+            }
+            next = candidateFound;
+            persist(this);
+            inFlight++;
+            publishJob(this, next);
+        }
+        worker.execute(() -> download(next));
+    }
     private Notification notification(String title, int percent) {
         PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, "downloads").setSmallIcon(R.drawable.ic_cine_notification).setContentTitle("Saving in Cine music")

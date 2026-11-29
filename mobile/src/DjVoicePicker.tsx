@@ -1,0 +1,5 @@
+export interface DeviceDjVoice{name:string;language:string;label:string;quality:number;network:boolean}
+export function DjVoicePicker({language,selected,voices,onSelect}:{language:string;selected:string;voices:DeviceDjVoice[];onSelect:(name:string)=>void}){
+ const local=voices.filter(v=>v.language===language).slice(0,6);
+ return <section className="dj-voice-picker"><h3>Voice</h3><div className="dj-options"><button aria-pressed={!selected} onClick={()=>onSelect('')}>Best device voice</button>{local.map((voice,index)=><button key={voice.name} aria-pressed={selected===voice.name} onClick={()=>onSelect(voice.name)}>{voice.label} {index+1}{voice.network?' · Online':''}</button>)}</div><h3>Natural voices</h3><p className="dj-note">Prepared online ahead of playback. Try a sample to choose your favourite.</p><div className="dj-options">{['Kore','Aoede','Charon','Puck'].map(name=><button key={name} aria-pressed={selected==='natural:'+name} onClick={()=>onSelect('natural:'+name)}>{name}</button>)}</div></section>;
+}

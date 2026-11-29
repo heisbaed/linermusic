@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -7,23 +8,102 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <permission android:name="com.heisbaed.cinemusic.INTERNAL" android:protectionLevel="signature" />
-    <uses-permission android:name="com.heisbaed.cinemusic.INTERNAL" />
-    <application android:label="@string/cine_app_name" android:icon="@mipmap/ic_cine_launcher" android:roundIcon="@mipmap/ic_cine_launcher_round"
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <permission android:name="${applicationId}.INTERNAL" android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.INTERNAL" />
+    <!-- Android TV: optional leanback/touch so the same APK runs on phones and TV. -->
+        <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.faketouch" android:required="false" />
+    <queries><intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
+    <application android:banner="@drawable/cine_tv_banner" android:label="${cineAppLabel}" android:icon="@mipmap/ic_cine_forest" android:roundIcon="@mipmap/ic_cine_forest"
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <meta-data android:name="com.heisbaed.cinemusic.PLATFORM" android:value="${cinePlatform}" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
-            android:theme="@style/Theme.CineMusic.Starting" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            android:theme="${cineStartingTheme}" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
+            
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="cinemusic" android:host="song" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="cinemusic.web.app" android:pathPrefix="/song" />
+            </intent-filter>
+                    <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${cinePairScheme}" android:host="pair" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="cinemusic.web.app" android:path="/tv-connect" />
+            </intent-filter>
         </activity>
-        <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <activity-alias android:name=".Icon_forest" android:banner="@drawable/cine_tv_banner_forest" android:targetActivity=".MainActivity" android:exported="true" android:enabled="true" android:icon="@mipmap/ic_cine_forest" android:label="${cineAppLabel}"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="${cineLauncherCategory}"/></intent-filter></activity-alias>
+        <activity-alias android:name=".Icon_mint" android:banner="@drawable/cine_tv_banner_mint" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_cine_mint" android:label="${cineAppLabel}"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="${cineLauncherCategory}"/></intent-filter></activity-alias>
+        <activity-alias android:name=".Icon_rose" android:banner="@drawable/cine_tv_banner_rose" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_cine_rose" android:label="${cineAppLabel}"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="${cineLauncherCategory}"/></intent-filter></activity-alias>
+        <activity-alias android:name=".Icon_ivory" android:banner="@drawable/cine_tv_banner_ivory" android:targetActivity=".MainActivity" android:exported="true" android:enabled="false" android:icon="@mipmap/ic_cine_ivory" android:label="${cineAppLabel}"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="${cineLauncherCategory}"/></intent-filter></activity-alias>
+        <!-- WorkManager not used; disable its auto-initializer from androidx.startup. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
+            <intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter>
+        </service>
+        <service android:name=".CineDreamService" android:enabled="${cineTvEnabled}" android:exported="true" android:label="Cine music playback" android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter><action android:name="android.service.dreams.DreamService" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <meta-data android:name="android.service.dream" android:resource="@xml/cine_dream" />
+        </service>
+        <service android:name=".MusicNotificationJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <activity android:name=".UpdateActivity" android:exported="false" />
+        <receiver android:name=".UpdateInstallReceiver" android:exported="false" />
+        <service android:name=".OTAUpdateService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name=".MusicWidgetProvider" android:exported="false" android:label="Cine music player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+        <receiver android:name=".OTAUpdateReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.heisbaed.cinemusic.OTA_CHECK" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

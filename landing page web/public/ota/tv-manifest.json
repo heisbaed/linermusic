@@ -1,0 +1,9 @@
+{
+  "version": "0.1.20",
+  "versionCode": 23,
+  "platform": "tv",
+  "downloadUrl": "https://github.com/heisbaed/linermusic/releases/download/v0.1.20/Cine-Music-TV-0.1.20.apk",
+  "fileSize": 14724492,
+  "sha256": "9e4986d27beaa180735a299d421c72fc099be458a4c7f59c718ceae4604f6715",
+  "releaseNotes": "Playback now uses bounded audio ranges with fresh-link recovery and matching-recording fallbacks. Dj Cine adds prepared spoken introductions with music ducking, two-deck overlap, measured intro cues, pitch-preserving tempo alignment and real output meters. Drag to reorder every queue; theme-aware screen and sheet transitions. Separate Mobile and TV APKs. Native update required."
+}

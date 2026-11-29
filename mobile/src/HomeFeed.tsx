@@ -1,70 +1,48 @@
-import { useRef, useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApp } from './AppContext';
-import { Cover, Notice } from './ui';
+import { Cover, Notice, SongRows } from './ui';
 import { Icon } from './Icons';
-import { homeGreeting } from './greeting';
 import { useDiscovery } from './discovery';
+import { useHomeCollections } from './useHomeCollections';
 import { innertubeCatalog } from '@/shared/media/innertube/innertubeCatalog';
+import { displaySongTitle } from './catalogQuality';
+import { DailyMix } from './DailyMix';
+import { DjCineLauncher } from './DjCine';
 import type { Song } from './types';
 import './home-feed.css';
-
-export function rotateFeed<T>(items: T[], turn: number): T[] {
-  if (!items.length) return [];
-  const offset = ((turn % items.length) + items.length) % items.length;
-  return [...items.slice(offset), ...items.slice(0, offset)];
-}
-
-export function HomeFeed() {
-  const app = useApp();
-  const library = app.account.library;
-  const [edition, setEdition] = useState(() => Math.floor(Date.now() / 3_600_000));
-  const [filter, setFilter] = useState<'all' | 'music' | 'playlists'>('all');
-  const feed = useDiscovery(app.tab === 'home', edition);
-  const releases = rotateFeed(feed.items, edition);
-  const featured = releases[0];
-  const [starting, setStarting] = useState(false);
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
-  const available = (songs: Song[]) => app.online ? songs : songs.filter(song => app.downloads.some(download => download.id === song.id));
-  const recent = available(library.recent).slice(0, 6);
-  const favorites = rotateFeed(available(library.favorites), edition).slice(0, 10);
-  const openAlbum = (id: string) => app.openRoute({ kind: 'catalog', type: 'album', id });
-  async function playFeatured() {
-    if (!featured || starting) return;
-    const controller = new AbortController();
-    pending.current?.abort();
-    pending.current = controller;
-    setStarting(true);
-    try {
-      const album = await innertubeCatalog.getAlbum(featured.id, controller.signal);
-      if (controller.signal.aborted) return;
-      const songs = album.tracks.map(track => ({ id: track.id, title: track.title, artist: track.artists.map(a => a.name).join(', '), artistId: track.artists[0]?.id, albumId: album.id, cover: track.cover?.url, durationMs: track.durationMs }));
-      if (songs.length) app.playback.playAll(songs, false, album.title);
-      else app.toast('This release has no playable songs.');
-    } catch { if (!controller.signal.aborted) app.toast('Could not open this release. Please try again.'); }
-    finally { if (!controller.signal.aborted) setStarting(false); }
+export function rotateFeed<T>(items:T[],turn:number):T[]{if(!items.length)return [];const at=((turn%items.length)+items.length)%items.length;return [...items.slice(at),...items.slice(0,at)];}
+export function HomeFeed(){
+  const app=useApp(),library=app.account.library;
+  const [view,setView]=useState<'for-you'|'discover'|'recent'>('for-you'),[edition,setEdition]=useState(0),[starting,setStarting]=useState(false);
+  const collections=useHomeCollections(edition),releases=useDiscovery(app.tab==='home'&&!app.activeRoute&&!app.playerVisible&&collections.items.length>0);
+  const pending=useRef<AbortController|null>(null);useEffect(()=>()=>pending.current?.abort(),[]);
+  const owned=library.playlists.find(playlist=>playlist.songs.length>0&&!playlist.id.startsWith('daily-mix-')),collection=collections.items[edition%Math.max(1,collections.items.length)];
+  const feature=collection?{id:collection.id,title:collection.title,subtitle:collection.author||'',cover:collection.cover?.url,kind:'catalog' as const}:view==='for-you'&&owned?{id:owned.id,title:owned.name,subtitle:owned.songs.length+' songs',cover:owned.cover||owned.songs[0]?.cover,kind:'owned' as const}:null;
+  const recent=(app.online?library.recent:library.recent.filter(song=>app.downloads.some(item=>item.id===song.id))).slice(0,12);
+  function openFeature(){if(feature)app.openRoute(feature.kind==='owned'?{kind:'playlist',id:feature.id}:{kind:'catalog',type:'playlist',id:feature.id});}
+  async function playFeature(){
+    if(!feature||starting)return;setStarting(true);const controller=new AbortController();pending.current?.abort();pending.current=controller;
+    try{
+      let songs=feature.kind==='owned'?owned!.songs:(await innertubeCatalog.getPlaylist(feature.id,controller.signal)).tracks.map(track=>({id:track.id,title:displaySongTitle(track.title,track.artists[0]?.name),artist:track.artists.map(artist=>artist.name).join(', '),artistId:track.artists[0]?.id,albumId:track.album?.id,cover:track.cover?.url,durationMs:track.durationMs}));
+      if(!app.online)songs=songs.filter(song=>app.downloads.some(item=>item.id===song.id));
+      if(!controller.signal.aborted){if(songs.length)app.playback.playAll(songs,false,feature.title);else app.toast('No playable songs are available in this playlist.');}
+    }catch{if(!controller.signal.aborted)app.toast('Could not open this playlist. Try again.');}finally{if(pending.current===controller)setStarting(false);}
   }
-  const songShelf = (songs: Song[], context: string) => <div className="home-rail">{songs.map(song => <button className="home-record" key={song.id} onClick={() => void app.playback.play(song, songs, context)} aria-label={`Play ${song.title} by ${song.artist}`}><Cover song={song}/><strong>{song.title}</strong><small>{song.artist}</small></button>)}</div>;
-  return <section className="screen home-feed">
-    <div className="home-heading"><div><span className="home-eyebrow">YOUR DAILY SOUNDTRACK</span><h1>{homeGreeting(new Date().getHours())}</h1></div><button className="home-refresh" disabled={feed.loading || starting || !app.online} onClick={() => setEdition(value => value + 1)} aria-label="Refresh Home recommendations">Refresh</button></div>
-    <div className="home-filters" aria-label="Home categories">{(['all', 'music', 'playlists'] as const).map(value => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === 'all' ? 'For you' : value === 'music' ? 'Music' : 'Playlists'}</button>)}</div>
-    {!app.online && <div className="home-offline"><span>You are offline</span><button onClick={() => app.openRoute({kind:'collection',collection:'downloads'})}>Open downloads</button></div>}
-    {filter !== 'playlists' && <>
-      {!!recent.length && <div className="home-shortcuts" aria-label="Jump back in">{recent.map(song => <button key={song.id} onClick={() => void app.playback.play(song, recent, 'Jump back in')}><Cover song={song}/><strong>{song.title}</strong><Icon name="play" size={15}/></button>)}</div>}
-      {app.online && featured && <article className="home-spotlight">
-        <img className="home-spotlight-wash" src={featured.cover?.url} alt=""/>
-        <div className="home-spotlight-top"><span className="home-eyebrow">RELEASE SPOTLIGHT</span><span>{featured.year}</span></div>
-        <button className="home-spotlight-art" onClick={() => openAlbum(featured.id)} aria-label={`Open ${featured.title}`}><Cover song={{title:featured.title, cover:featured.cover?.url}}/></button>
-        <div className="home-spotlight-bottom"><button className="home-spotlight-copy" onClick={() => openAlbum(featured.id)}><h2>{featured.title}</h2><p>{featured.artists.map(a => a.name).join(', ')}</p></button><button className="home-play" disabled={starting} onClick={() => void playFeatured()} aria-label={`Play ${featured.title}`}>{starting ? <span className="spinner"/> : <Icon name="play" size={24}/>}</button></div>
-      </article>}
-      {app.online && feed.loading && !featured && <div className="home-loading" role="status"><span className="spinner"/>Finding music for you…</div>}
-      {app.online && feed.error && <Notice title="Releases couldn't load" icon="music" action={<button className="secondary-button" onClick={feed.retry}>Try again</button>}>{feed.error}</Notice>}
-      {app.online && releases.length > 1 && <section className="home-section"><div className="home-section-heading"><div><h2>Fresh from your artists</h2><p>Recent releases shaped by your listening and taste</p></div></div><div className="home-rail">{releases.slice(1).map(album => <button className="home-record" key={album.id} onClick={() => openAlbum(album.id)}><Cover song={{cover:album.cover?.url,title:album.title}}/><strong>{album.title}</strong><small>{album.artists.map(a=>a.name).join(', ')}</small></button>)}</div></section>}
-      {!!favorites.length && <section className="home-section"><div className="home-section-heading"><div><h2>Your favorites, rediscovered</h2><p>A fresh order for songs you love</p></div><button onClick={() => app.playback.playAll(favorites,true,'Your favorites')}>Shuffle</button></div>{songShelf(favorites,'Your favorites')}</section>}
-      {!app.online && !!app.downloads.length && <section className="home-section"><h2>Ready wherever you are</h2>{songShelf(rotateFeed(app.downloads,edition).slice(0,10),'Downloads')}</section>}
+  const songs=(title:string,items:Song[])=><section className="home-section"><div className="home-section-heading"><h2>{title}</h2></div><div className="home-rail">{items.map(song=><button className="home-record" key={song.id} onClick={()=>void app.playback.play(song,items,title)}><Cover song={song}/><strong>{displaySongTitle(song.title,song.artist)}</strong><small>{song.artist}</small></button>)}</div></section>;
+  return <section className="screen home-feed home-studio">
+    <div className="home-heading"><h1>Find your rhythm.</h1><button className="icon-action" aria-label="Refresh Home" disabled={collections.loading||!app.online} onClick={()=>setEdition(value=>value+1)}><Icon name="refresh" size={19}/></button></div>
+    <div className="home-filters" aria-label="Home content">{(['for-you','discover','recent'] as const).map(value=><button key={value} aria-pressed={view===value} onClick={()=>setView(value)}>{value==='for-you'?'For you':value==='discover'?'Discover':'Recent'}</button>)}</div>
+    <DjCineLauncher/>
+    {!app.online&&<div className="home-offline"><span>Offline listening</span><button onClick={()=>app.openRoute({kind:'collection',collection:'downloads'})}>Open downloads</button></div>}
+    {view==='recent'?(recent.length?<SongRows songs={recent} context="Recently played"/>:<Notice title="Your listening starts here" action={<button className="secondary-button" onClick={()=>app.goTab('search')}>Find music</button>}>Songs you play will appear here.</Notice>):<>
+      {feature&&<article className="home-feature-stage"><button className="home-feature-image" onClick={openFeature} aria-label={`Open ${feature.title}`}><Cover large song={{title:feature.title,cover:feature.cover}}/></button><div className="home-feature-shade" aria-hidden="true"/><div className="home-feature-content"><span>{feature.kind==='owned'?'YOUR PLAYLIST':view==='discover'?'DISCOVER':'FOR YOU'}</span><button className="home-feature-title" onClick={openFeature}><h2>{feature.title}</h2></button><div><small>{feature.subtitle}</small><button className="home-feature-play" aria-label={`Play ${feature.title}`} disabled={starting} onClick={()=>void playFeature()}>{starting?<span className="spinner"/>:<Icon name="play" size={24}/>}</button></div></div></article>}
+      {!feature&&collections.loading&&<div className="home-feature-loading" role="status"><span className="spinner"/>Finding your next sound…</div>}
+      {!feature&&!collections.loading&&collections.error&&<Notice title="Recommendations could not load" action={<button className="text-button" onClick={()=>setEdition(value=>value+1)}>Retry</button>}>{collections.error}</Notice>}
+      {view==='for-you'&&recent.length>0&&songs('Back in rotation',recent.slice(0,8))}
+      {!!collections.items.length&&<section className="home-section"><div className="home-section-heading"><h2>{view==='discover'?'Find a new favorite':'Picked for your day'}</h2></div><div className="home-rail">{collections.items.filter(item=>item.id!==feature?.id).slice(0,8).map(item=><button className="home-record" key={item.id} onClick={()=>app.openRoute({kind:'catalog',type:'playlist',id:item.id})}><Cover song={{title:item.title,cover:item.cover?.url}}/><strong>{item.title}</strong><small>{item.author||'Playlist'}</small></button>)}</div></section>}
+      {!!releases.items.length&&<section className="home-section"><div className="home-section-heading"><h2>New releases</h2></div><div className="home-rail">{releases.items.slice(0,8).map(album=><button className="home-record" key={album.id} onClick={()=>app.openRoute({kind:'catalog',type:'album',id:album.id})}><Cover song={{title:album.title,cover:album.cover?.url}}/><strong>{album.title}</strong><small>{album.artists.map(artist=>artist.name).join(', ')}</small></button>)}</div></section>}
+      {view==='for-you'&&<DailyMix/>}
+      {!!library.playlists.length&&<section className="home-section"><div className="home-section-heading"><h2>Your playlists</h2><button onClick={()=>app.openRoute({kind:'collection',collection:'playlists'})}>View all</button></div><div className="home-rail">{library.playlists.slice(0,8).map(playlist=><button className="home-record" key={playlist.id} onClick={()=>app.openRoute({kind:'playlist',id:playlist.id})}><Cover kind="playlist" song={{title:playlist.name,cover:playlist.cover||playlist.songs[0]?.cover}}/><strong>{playlist.name}</strong><small>{playlist.songs.length} songs</small></button>)}</div></section>}
     </>}
-    {filter !== 'music' && <section className="home-section"><div className="home-section-heading"><div><h2>Made by you</h2><p>Your playlists, always close</p></div><button onClick={() => app.openRoute({kind:'playlist-import'})}>Import</button></div>{library.playlists.length ? <div className="home-rail">{library.playlists.map(playlist => <button className="home-record" key={playlist.id} onClick={() => app.openRoute({kind:'playlist',id:playlist.id})}><Cover kind="playlist" song={{title:playlist.name,cover:playlist.cover || playlist.songs[0]?.cover}}/><strong>{playlist.name}</strong><small>{playlist.songs.length} songs</small></button>)}</div> : <button className="home-create" onClick={() => app.openRoute({kind:'playlist-form'})}><Icon name="plus"/><span>Create your first playlist<small>Bring your favorite songs together</small></span></button>}</section>}
-    {filter !== 'playlists' && app.online && !!library.artists.length && <section className="home-section"><h2>Artists you follow</h2><div className="home-rail home-artists">{rotateFeed(library.artists,edition).slice(0,10).map(artist => <button className="home-record" key={artist.id} onClick={() => app.openRoute({kind:'catalog',type:'artist',id:artist.id})}><Cover kind="artist" song={{title:artist.name,cover:artist.cover}}/><strong>{artist.name}</strong><small>Artist</small></button>)}</div></section>}
-    {app.online && <button className="home-taste" onClick={() => app.openRoute({kind:'account',page:'music-preferences'})}><span>Tune your recommendations<small>Choose the artists and sounds you love</small></span><Icon name="chevron_right" size={20}/></button>}
   </section>;
 }

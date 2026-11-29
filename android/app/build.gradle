@@ -1,6 +1,10 @@
 plugins { id 'com.android.application' }
 
 dependencies {
+    implementation 'com.google.firebase:firebase-appcheck-recaptcha:20.1.0'
+    if (providers.gradleProperty('cineLab').map { it.toBoolean() }.getOrElse(false)) {
+        implementation 'com.google.firebase:firebase-appcheck-debug:20.1.0'
+    }
     implementation 'androidx.media3:media3-exoplayer:1.6.1'
     implementation 'androidx.credentials:credentials:1.2.0-rc01'
     implementation 'androidx.credentials:credentials-play-services-auth:1.2.0-rc01'
@@ -23,14 +27,32 @@ dependencies {
 
 android {
     buildFeatures { buildConfig true }
+    if (providers.gradleProperty('cineAssetsDir').isPresent()) {
+        sourceSets.main.assets.setSrcDirs([providers.gradleProperty('cineAssetsDir').get()])
+    }
     namespace 'com.heisbaed.cinemusic'
     compileSdk 36
     defaultConfig {
-        applicationId 'com.heisbaed.cinemusic'
+        def cineLab=providers.gradleProperty('cineLab').map { it.toBoolean() }.getOrElse(false)
+        buildConfigField 'boolean','CINE_LAB',cineLab.toString()
+        def djFile = rootProject.file('dj-firebase.local.json')
+        def djOptions = djFile.exists() ? new groovy.json.JsonSlurper().parse(djFile) : [:]
+        def djKey = providers.environmentVariable('CINE_DJ_API_KEY').getOrElse((cineLab ? djOptions.labApiKey : djOptions.apiKey) ?: '')
+        buildConfigField 'String', 'CINE_DJ_API_KEY', groovy.json.JsonOutput.toJson(djKey)
+        def djSiteKey=providers.environmentVariable('CINE_DJ_RECAPTCHA_KEY').getOrElse((cineLab ? djOptions.labRecaptchaSiteKey : djOptions.recaptchaSiteKey) ?: '')
+        buildConfigField 'String', 'CINE_DJ_RECAPTCHA_KEY', groovy.json.JsonOutput.toJson(djSiteKey)
+        buildConfigField 'String', 'CINE_DJ_APP_ID', groovy.json.JsonOutput.toJson(cineLab ? (djOptions.labAppId ?: '') : '1:544084547503:android:b57393d5bf725e1a50c15a')
+        buildConfigField 'String', 'CINE_DJ_PROJECT_ID', '"cinemusic-1"'
+        def cinePlatform = providers.gradleProperty('cinePlatform').getOrElse('mobile')
+        buildConfigField 'String', 'CINE_PLATFORM', '"' + cinePlatform + '"'
+        manifestPlaceholders = [cinePlatform: cinePlatform, cineLauncherCategory: cinePlatform == 'tv' ? 'android.intent.category.LEANBACK_LAUNCHER' : 'android.intent.category.LAUNCHER', cineAppLabel: cineLab ? (cinePlatform == 'tv' ? 'Cine music TV Lab' : 'Cine music Lab') : (cinePlatform == 'tv' ? 'Cine music TV' : 'Cine music'), cineStartingTheme: cinePlatform == 'tv' ? '@style/CineTvSplashPink' : '@style/Theme.CineMusic.Starting']
+        applicationId cineLab ? 'com.heisbaed.cinemusic.lab' : 'com.heisbaed.cinemusic'
+        manifestPlaceholders.cineTvEnabled = cinePlatform == 'tv' ? 'true' : 'false'
+        manifestPlaceholders.cinePairScheme = cineLab ? 'cinemusic-lab' : 'cinemusic'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode providers.gradleProperty('cineVersionCode').map { it.toInteger() }.getOrElse(23)
+        versionName providers.gradleProperty('cineVersionName').getOrElse('0.1.20')
         testInstrumentationRunner 'com.heisbaed.cinemusic.VaultChecks'
     }
     compileOptions {
