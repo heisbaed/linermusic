@@ -1,8 +1,8 @@
-# 8 December 2026 — Approved production Mobile 0.1.21 publication in progress
+# 8 December 2026 — Approved production Mobile 0.1.21 published and verified
 
 Owner explicitly approved the tested Lab 24 repair for public rollout. Mobile-only production candidate uses version 0.1.21/code24 and the normal package identity; Android TV stays on 0.1.20. The checked-in offline routing/resolver harness passed 25 assertions again and the production interface/native builds passed using cached dependencies. Publication will use the candidate's measured APK size/hash, with signing identity checked against the previously released 0.1.20 APK. The owner has no phone available; actual device audio, production-vault playback and broad live source coverage remain unverified. Earlier bounded source check read 92,637 response-body bytes and verified one HTTP206/4KB MP4 sample; no additional music testing is planned for release. No claim of universal upstream source availability is made.
 
-GitHub asset publication, the mobile update feed and CineMusic download page are pending final publication checks. No CineVerse changes or deployments are authorized or included. Existing downloaded audio must be preserved by installing in place, without uninstalling or clearing app data.
+Published https://github.com/heisbaed/linermusic/releases/tag/v0.1.21 from source commit 465ae4d9d778786aa6ad084a2b96ae1a31e7f787. GitHub reported the expected 14,724,649-byte APK and SHA-256 927f04930a40036310bfd1331bfcae587d03e497fb41e67c374479e0374cfb39. The normal package com.heisbaed.cinemusic and signing certificate match released 0.1.20; version code increases 23 to 24. Firebase Hosting deployment to project cinemusic-1/site cinemusic succeeded. Live mobile feed exactly matches the APK manifest, download page links/checksum are updated, TV feed is byte-for-byte unchanged, and the Google verification file is retained. No CineVerse changes or deployments occurred. Users must install in place without uninstalling or clearing app data to retain encrypted downloads. Actual phone audio and the reported incident on user devices remain unverified.
 
 ---
 
