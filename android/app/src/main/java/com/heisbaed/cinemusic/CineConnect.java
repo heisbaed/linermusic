@@ -56,6 +56,9 @@ final class CineConnect {
     private final boolean tv;
     private final String database;
     private final String apiKey;
+    private final java.util.concurrent.atomic.AtomicLong playRequest = new java.util.concurrent.atomic.AtomicLong();
+    private volatile boolean standalonePlayback;
+    private volatile String standaloneUser = "";
     private volatile boolean foreground;
     private volatile boolean network;
     private volatile JSONObject state = new JSONObject();
@@ -142,7 +145,7 @@ final class CineConnect {
     boolean route(String action, double value) {
         if (!playbackAction(action) || !Double.isFinite(value)) return false;
         // Local transport must never wait for a cloud read or a command to itself.
-        if (ownsSession()) return false;
+        if (standalonePlayback || ownsSession() || !remote()) return false;
         String requestUser=AuthStore.read(context).optString("localId");
         if (database.isEmpty() || requestUser.isEmpty()) return false;
         if("seek".equals(action)){pendingSeek=new SeekRequest(value,requestUser);if(!seekQueued.compareAndSet(false,true))return true;}
@@ -157,7 +160,9 @@ final class CineConnect {
                     if (!tv) localCommand(action, selected);
                     return;
                 }
+                if (standalonePlayback) { localCommand(action, selected); return; }
                 refreshState();
+                if (standalonePlayback || !remote()) { localCommand(action, selected); return; }
                 if (alive(state)) sendCommand(state, action, Events.json("value", selected));
                 else if ("resume".equals(action)) {
                     JSONObject payload = localPayload();
@@ -169,7 +174,33 @@ final class CineConnect {
         return true;
     }
 
+    private boolean currentPlay(long request, String account) {
+        return PlaybackRouting.currentRequest(request, playRequest.get(), account, AuthStore.read(context).optString("localId"));
+    }
+
+    private void standalone(JSONObject payload, long request, String account) {
+        if (!currentPlay(request, account)) return;
+        standaloneUser = account;
+        standalonePlayback = true;
+        commandStream.watch("");
+        message = "";
+        if (payload.has("id")) playLocal(payload, false);
+        emitView();
+    }
+
     void play(String json) {
+        final long request = playRequest.incrementAndGet();
+        final String account = AuthStore.read(context).optString("localId");
+        final JSONObject selected;
+        try { selected = new JSONObject(json); }
+        catch (Exception invalid) { failure("This song could not be opened. Please try again."); return; }
+        // Saved audio must never wait for token refresh, presence or a cloud lease.
+        boolean saved = !tv && new OfflineVault(context).hasEntry(selected.optString("id"));
+        if (PlaybackRouting.localDownload(tv, saved, selected.optBoolean("offline"), selected.optLong("downloadBytes")) || (!tv && !online())) {
+            standalone(selected, request, account);
+            return;
+        }
+        if (standalonePlayback) { standalone(selected, request, account); return; }
         // An explicit selection on the current playback owner must not queue
         // behind cloud presence reads, token refresh or remote-command polling.
         if(ownsSession()){
@@ -186,30 +217,43 @@ final class CineConnect {
             try {
                 JSONObject payload = new JSONObject(json);
                 refreshAccount();
-                if(!requestUser.equals(uid))return;
+                if (!currentPlay(request, account)) return;
+                if (uid.isEmpty()) {
+                    if (!tv) standalone(payload, request, account);
+                    else failure("Reconnect your TV account to use shared playback.");
+                    return;
+                }
+                if (!requestUser.equals(uid)) return;
                 if (!online()) {
-                    if (!tv) playLocal(payload, false);
+                    if (!tv) standalone(payload, request, account);
                     else failure("Reconnect the TV to play music.");
                     return;
                 }
                 if (ownsSession()) { adoptedEpoch=state.optString("epoch");playLocal(payload, false);publishState();return; }
                 refreshState();
+                if (!currentPlay(request, account) || standalonePlayback) return;
                 // An action made directly on the TV selects that TV.
-                String target = tv ? deviceId : alive(state) ? state.optString("owner") : deviceId;
-                if (alive(state) && !target.equals(state.optString("owner"))) {
+                String target = tv ? deviceId : remote() ? state.optString("owner") : deviceId;
+                if (!tv && !remote() && !deviceId.equals(state.optString("owner"))) {
+                    // An expired/stale remote cannot acknowledge a transfer. Claim locally.
+                    begin(payload, deviceId);
+                } else if (alive(state) && !target.equals(state.optString("owner"))) {
                     sendCommand(state, "transfer", Events.json("target", target, "play", payload));
                 } else if (alive(state)) {
                     sendCommand(state, "play", payload);
                 } else begin(payload, target);
             } catch (Exception unavailable) {
                 if(BuildConfig.CINE_LAB) preferences.edit().putString("lastPlayFailure",unavailable.getClass().getSimpleName()).apply();
-                failure("Playback could not connect. Please try again.");
+                if (currentPlay(request, account)) {
+                    if (!tv) standalone(selected, request, account);
+                    else failure("Playback could not connect. Please try again.");
+                }
             }
         });
     }
 
     void queue(String json, boolean shuffle, String repeat) {
-        if (ownsSession()) {
+        if (standalonePlayback || ownsSession() || !remote()) {
             try { localQueue(Events.json("queue", new JSONArray(json), "shuffle", shuffle, "repeat", repeat)); }
             catch (Exception unavailable) { failure("The queue could not be updated."); }
             return;
@@ -228,22 +272,35 @@ final class CineConnect {
         });
     }
 
-    void lyrics(String id,String json){worker.execute(()->{try{refreshAccount();if(uid.isEmpty())return;JSONObject data=Events.json("id",id,"windows",new JSONArray(json));if(remote())sendCommand(state,"lyrics",data);else onMain(()->{if(PlaybackService.instance!=null)PlaybackService.instance.lyricWindows(id,data.optJSONArray("windows"));});}catch(Exception ignored){}});}
+    void lyrics(String id,String json){if(standalonePlayback){try{JSONObject data=Events.json("windows",new JSONArray(json));onMain(()->{if(PlaybackService.instance!=null)PlaybackService.instance.lyricWindows(id,data.optJSONArray("windows"));});}catch(Exception ignored){}return;}worker.execute(()->{try{refreshAccount();if(uid.isEmpty())return;JSONObject data=Events.json("id",id,"windows",new JSONArray(json));if(remote())sendCommand(state,"lyrics",data);else onMain(()->{if(PlaybackService.instance!=null)PlaybackService.instance.lyricWindows(id,data.optJSONArray("windows"));});}catch(Exception ignored){}});}
     void transfer(String target) {
         if (target == null || !target.matches("[A-Za-z0-9-]{1,80}")) return;
+        if (target.equals(deviceId)) {
+            boolean wasRemote = remote();
+            JSONObject selected = wasRemote ? payload(objectView()) : new JSONObject();
+            long request = playRequest.incrementAndGet();
+            standalone(selected, request, AuthStore.read(context).optString("localId"));
+            return;
+        }
         String requestUser=AuthStore.read(context).optString("localId");
         worker.execute(() -> {
             try {
                 refreshAccount();
                 if(!requestUser.equals(uid))return;
                 refreshState();
-                if (target.equals(state.optString("owner"))) return;
+                if (target.equals(state.optString("owner")) && !standalonePlayback) return;
                 JSONObject destination = devices.optJSONObject(target);
                 if (!target.equals(deviceId) && (destination == null || destination.optLong("seenAt") + DEVICE_MS < now())) {
                     failure("Open Cine Music on that device and try again.");
                     return;
                 }
-                if (alive(state)) sendCommand(state, "transfer", Events.json("target", target));
+                if (standalonePlayback) {
+                    JSONObject local = localPayload();
+                    if (!local.has("id")) { failure("Choose a song before moving playback."); return; }
+                    begin(local, target);
+                    standalonePlayback = false;
+                    emitView();
+                } else if (alive(state)) sendCommand(state, "transfer", Events.json("target", target));
                 else {
                     JSONObject payload = localPayload();
                     if (payload.has("id")) begin(payload, target);
@@ -255,12 +312,27 @@ final class CineConnect {
 
     private void tick() {
         try {
+            if (standalonePlayback) {
+                // Read local identity only. An expired login is irrelevant to saved audio.
+                if (!standaloneUser.equals(AuthStore.read(context).optString("localId"))) {
+                    localCommand("stop", 0);
+                    standalonePlayback = false;
+                    state = new JSONObject();
+                    confirmedUntil = 0;
+                } else {
+                    commandStream.watch("");
+                    network = online();
+                    emitView();
+                    return;
+                }
+            }
             refreshAccount();
             network = online();
+            if (standalonePlayback) return;
             if (uid.isEmpty() || database.isEmpty()) { commandStream.watch("");emitView(); return; }
             if (!network) {
                 commandStream.watch("");
-                if (tv && confirmedUntil>0 && now()>=confirmedUntil && audible(local())) localCommand("pause", 0);
+                if (tv && confirmedUntil>0 && now()>=confirmedUntil && audible(local())) pauseSharedPlayback();
                 emitView();
                 return;
             }
@@ -269,6 +341,7 @@ final class CineConnect {
             lastRead = elapsed;
             // Confirm and renew ownership before optional presence/command requests consume time.
             refreshState();
+            if (standalonePlayback) return;
             if(deviceId.equals(state.optString("owner"))&&!state.optString("epoch").isEmpty()){
                 confirmedUntil=state.optLong("expiresAt");
                 // Restore the owned epoch before publishing local state. A process
@@ -283,6 +356,7 @@ final class CineConnect {
                 lastPresence = elapsed;
             }
             refreshState();
+            if (standalonePlayback) return;
             if (alive(state)) {
                 if (deviceId.equals(state.optString("owner"))) {
                     confirmedUntil = state.optLong("expiresAt");
@@ -292,19 +366,25 @@ final class CineConnect {
                     if (deviceId.equals(state.optString("owner")) && elapsed - lastWrite >= 5000) publishState();
                 } else {
                     commandStream.watch("");
-                    if (audible(local())) localCommand("pause", 0);
+                    if (audible(local())) pauseSharedPlayback();
                     receiveQueue();
                 }
             } else if (confirmedUntil > 0 && now() >= confirmedUntil && audible(local())) {
                 commandStream.watch("");
-                localCommand("pause", 0);
+                pauseSharedPlayback();
             }
             message = "";
             emitView();
         } catch (Exception unavailable) {
-            // An online device must stop at its last confirmed lease boundary.
-            if (confirmedUntil > 0 && now() >= confirmedUntil && online() && audible(local())) localCommand("pause", 0);
-            if (tv && audible(local()) && now() >= confirmedUntil) localCommand("pause", 0);
+            // Coordination outages must not stop music already playing on a phone.
+            if (standalonePlayback) return;
+            if (!tv && audible(local()) && !remote()) {
+                standalone(new JSONObject(), playRequest.get(), AuthStore.read(context).optString("localId"));
+                return;
+            }
+            // TVs retain their confirmed remote-ownership boundary.
+            if (confirmedUntil > 0 && now() >= confirmedUntil && online() && audible(local())) pauseSharedPlayback();
+            if (tv && audible(local()) && now() >= confirmedUntil) pauseSharedPlayback();
             message = "Device connection is retrying.";
             emitView();
         }
@@ -373,6 +453,7 @@ final class CineConnect {
     }
 
     private void claim(JSONObject value, String target, boolean resume) throws Exception {
+        final long request = playRequest.get();
         String epoch = UUID.randomUUID().toString();
         JSONObject desired = stateFor(value, target, epoch);
         desired.put("resume", resume);
@@ -381,23 +462,24 @@ final class CineConnect {
         if (response.code == 412) throw new IllegalStateException("Playback changed on another device");
         state = object(response.data);
         etag = response.etag;
-        if (target.equals(deviceId)) {
+        if (target.equals(deviceId) && !standalonePlayback) {
             adoptedEpoch = epoch;
             confirmedUntil = state.optLong("expiresAt");
             JSONObject track = value.optJSONObject("track");
             if (track != null && !track.optString("id").isEmpty()) {
                 JSONObject payload = payload(value);
-                playLocal(payload, !resume);
+                playShared(payload, !resume, request);
             }
         }
         emitView();
     }
 
     private void adopt() throws Exception {
+        final long request = playRequest.get();
         String epoch = state.optString("epoch");
-        if (epoch.equals(adoptedEpoch)) return;
+        if (standalonePlayback || epoch.equals(adoptedEpoch)) return;
         receiveQueue();
-        if (!epoch.equals(queueData.optString("epoch"))) return;
+        if (standalonePlayback || request != playRequest.get() || !epoch.equals(queueData.optString("epoch"))) return;
         JSONObject track = state.optJSONObject("track");
         adoptedEpoch = epoch;
         if (track == null || track.optString("id").isEmpty()) return;
@@ -405,7 +487,7 @@ final class CineConnect {
         value.put("queue", queueData.optJSONArray("queue"));
         value.put("shuffle", queueData.optBoolean("shuffle"));
         value.put("repeat", queueData.optString("repeat", "off"));
-        playLocal(payload(value), !resumeIntent(state));
+        playShared(payload(value), !resumeIntent(state), request);
     }
 
     static boolean resumeIntent(JSONObject value){
@@ -413,6 +495,7 @@ final class CineConnect {
     }
 
     private void publishState() throws Exception {
+        if (standalonePlayback) return;
         JSONObject current = local();
         if (current.optJSONObject("track") == null && state.optJSONObject("track") != null) return;
         JSONObject desired = stateFor(current, deviceId, state.getString("epoch"));
@@ -522,9 +605,9 @@ final class CineConnect {
     }
 
     private void execute(String action, JSONObject data) throws Exception {
-        if (data == null) return;
+        if (data == null || standalonePlayback) return;
         switch (action) {
-            case "play": playLocal(data, false); break;
+            case "play": playShared(data, false, playRequest.get()); break;
             case "queue": localQueue(data); break;
             case "lyrics": onMain(()->{if(PlaybackService.instance!=null)PlaybackService.instance.lyricWindows(data.optString("id"),data.optJSONArray("windows"));});break;
             case "transfer":
@@ -543,6 +626,12 @@ final class CineConnect {
         }
     }
 
+    private void pauseSharedPlayback() {
+        onMain(() -> {
+            if (!standalonePlayback && PlaybackService.instance != null) PlaybackService.instance.commandLocal("pause", 0);
+        });
+    }
+
     private void localCommand(String action, double value) {
         onMain(() -> {
             PlaybackService service = PlaybackService.instance;
@@ -554,6 +643,12 @@ final class CineConnect {
         onMain(() -> {
             PlaybackService service = PlaybackService.instance;
             if (service != null) service.setQueue(payload.optJSONArray("queue"), payload.optBoolean("shuffle"), payload.optString("repeat", "off"));
+        });
+    }
+
+    private void playShared(JSONObject payload, boolean paused, long request) {
+        onMain(() -> {
+            if (!standalonePlayback && request == playRequest.get()) playLocal(payload, paused);
         });
     }
 
@@ -580,7 +675,10 @@ final class CineConnect {
 
     private boolean remote() {
         JSONObject selected = state;
-        return network && alive(selected) && !deviceId.equals(selected.optString("owner"));
+        JSONObject device = devices.optJSONObject(selected.optString("owner"));
+        if (device != null && (!device.optBoolean("available") || device.optLong("seenAt") + DEVICE_MS <= now())) return false;
+        return !standalonePlayback && network && PlaybackRouting.remoteAvailable(deviceId,
+            selected.optString("owner"), selected.optLong("expiresAt"), selected.optLong("updatedAt"), now());
     }
 
     private void emitView() {
@@ -618,8 +716,8 @@ final class CineConnect {
         boolean included = false;
         for (int i = 0; i < list.length(); i++) if (deviceId.equals(list.optJSONObject(i).optString("id"))) included = true;
         if (!included) list.put(Events.json("id", deviceId, "name", deviceName, "kind", tv ? "tv" : "phone", "thisDevice", true));
-        JSONObject info = Events.json("deviceId", deviceId, "devices", list, "activeDeviceId", alive(selected) ? selected.optString("owner") : "",
-            "activeDeviceName", alive(selected) ? selected.optString("name") : "", "online", network, "message", message);
+        JSONObject info = Events.json("deviceId", deviceId, "devices", list, "activeDeviceId", standalonePlayback ? deviceId : alive(selected) ? selected.optString("owner") : "",
+            "activeDeviceName", standalonePlayback ? deviceName : alive(selected) ? selected.optString("name") : "", "online", network, "message", message);
         infoJson = info.toString();
         if (!infoJson.equals(lastInfo)) {
             Events.send(context, "connect", info);
@@ -627,6 +725,7 @@ final class CineConnect {
         }
     }
 
+    private JSONObject objectView() { try { return new JSONObject(viewJson); } catch (Exception ignored) { return local(); } }
     private JSONObject localPayload() { return payload(local()); }
 
     private static JSONObject payload(JSONObject player) {

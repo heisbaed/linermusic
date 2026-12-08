@@ -39,6 +39,10 @@ final class OfflineVault {
     }
     private File audio(String id) throws Exception { return new File(directory, filename(id) + ".cine"); }
     private File metadata(String id) throws Exception { return new File(directory, filename(id) + ".json"); }
+    boolean hasEntry(String id) {
+        try { return metadata(id).isFile() || audio(id).isFile(); }
+        catch (Exception invalid) { return false; }
+    }
     boolean contains(String id) {
         try { return validEntry(id,new JSONObject(new String(java.nio.file.Files.readAllBytes(metadata(id).toPath()),StandardCharsets.UTF_8))); }
         catch (Exception error) { return false; }

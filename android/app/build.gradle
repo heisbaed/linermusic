@@ -51,8 +51,8 @@ android {
         manifestPlaceholders.cinePairScheme = cineLab ? 'cinemusic-lab' : 'cinemusic'
         minSdk 26
         targetSdk 36
-        versionCode providers.gradleProperty('cineVersionCode').map { it.toInteger() }.getOrElse(23)
-        versionName providers.gradleProperty('cineVersionName').getOrElse('0.1.20')
+        versionCode providers.gradleProperty('cineVersionCode').map { it.toInteger() }.getOrElse(24)
+        versionName providers.gradleProperty('cineVersionName').getOrElse('0.1.21')
         testInstrumentationRunner 'com.heisbaed.cinemusic.VaultChecks'
     }
     compileOptions {

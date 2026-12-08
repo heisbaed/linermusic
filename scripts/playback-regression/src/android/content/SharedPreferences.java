@@ -1,0 +1,2 @@
+package android.content;
+import java.util.*;public class SharedPreferences{private final Map<String,Object> m=new HashMap<>();public String getString(String k,String d){return (String)m.getOrDefault(k,d);}public Set<String> getStringSet(String k,Set<String>d){return (Set<String>)m.getOrDefault(k,d);}public Editor edit(){return new Editor();}public class Editor{public Editor putString(String k,String v){m.put(k,v);return this;}public Editor putStringSet(String k,Set<String>v){m.put(k,v);return this;}public void apply(){}public boolean commit(){return true;}}}

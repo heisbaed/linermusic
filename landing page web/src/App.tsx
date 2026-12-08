@@ -64,12 +64,12 @@ type Page = "home" | "experience" | "download" | "song" | "pair" | "dashboard";
 
 const ease = [0.22, 1, 0.36, 1] as const;
 
-const APK_URL = "https://github.com/heisbaed/linermusic/releases/download/v0.1.20/Cine-Music-Mobile-0.1.20.apk";
+const APK_URL = "https://github.com/heisbaed/linermusic/releases/download/v0.1.21/Cine-Music-Mobile-0.1.21.apk";
 
 const APK_TV_URL = "https://github.com/heisbaed/linermusic/releases/download/v0.1.20/Cine-Music-TV-0.1.20.apk";
 const APK_TV_SHA256 = "9e4986d27beaa180735a299d421c72fc099be458a4c7f59c718ceae4604f6715";
 const APK_TV_SIZE = "14.72 MB";
-const APK_SHA256 = "239e5c893b42be74e1d480916793383b5dd20641075c2976e000781aab973874";
+const APK_SHA256 = "927f04930a40036310bfd1331bfcae587d03e497fb41e67c374479e0374cfb39";
 function usePerformanceMode() {
 
   const [liteMode, setLiteMode] = useState(false);
@@ -1338,7 +1338,7 @@ function HomePage({ navigate }: { navigate: (page: Page, section?: string) => vo
 
           >
 
-            <span /> Android APK v0.1.20 · Available now
+            <span /> Android APK v0.1.21 · Available now
 
           </motion.div>
 
@@ -1912,11 +1912,11 @@ const faqs = [
 
     "Can I download Cine music right now?",
 
-    "Yes. Cine music v0.1.20 is available from the official GitHub release linked on this page. The current file is a debug-signed testing build.",
+    "Yes. Cine music v0.1.21 is available from the official GitHub release linked on this page. The current file is a debug-signed testing build.",
 
   ],
 
-  ["Which Android versions will be supported?", "Cine music v0.1.20 requires Android 8.0 or newer."],
+  ["Which Android versions will be supported?", "Cine music v0.1.21 requires Android 8.0 or newer."],
 
   [
 
@@ -2089,7 +2089,7 @@ function DownloadPage() {
 
             <p>
 
-              Cine music v0.1.20 brings streaming, background playback, offline downloads, search,
+              Cine music v0.1.21 brings streaming, background playback, offline downloads, search,
 
               playlists, synced lyrics, four themes and cloud sync to Android 8.0 and newer.
 
@@ -2101,7 +2101,7 @@ function DownloadPage() {
 
             </a>
 
-            <span className="availability">v0.1.20 · 14.79 MB · Android 8.0+</span>
+            <span className="availability">v0.1.21 · 14.72 MB · Android 8.0+</span>
 
           </div>
 
@@ -2121,7 +2121,7 @@ function DownloadPage() {
 
                 <dt>Version</dt>
 
-                <dd>0.1.20</dd>
+                <dd>0.1.21</dd>
 
               </div>
 
@@ -2129,7 +2129,7 @@ function DownloadPage() {
 
                 <dt>File size</dt>
 
-                <dd>14.79 MB</dd>
+                <dd>14.72 MB</dd>
 
               </div>
 
@@ -2145,7 +2145,7 @@ function DownloadPage() {
 
                 <dt>Release date</dt>
 
-                <dd>28 November 2026</dd>
+                <dd>8 December 2026</dd>
 
               </div>
 
@@ -2194,7 +2194,7 @@ function DownloadPage() {
 
         <motion.div {...reveal} className="section-heading">
 
-          <span className="kicker">WHAT’S IN V0.1.20</span>
+          <span className="kicker">WHAT’S IN V0.1.21</span>
 
           <h2>
 
@@ -2212,9 +2212,9 @@ function DownloadPage() {
 
           {[
 
-            ["Find the original", "Broader music search combines title, artist and official-source evidence, with alternatives kept available."],
+            ["Find the original", "Stream resolution gives the independent audio fallback time to respond when the first client is slow."],
 
-            ["Protected offline music", "Save music inside the mobile app with clearer readiness, recovery and download controls."],
+            ["Protected offline music", "Completed downloads open on this phone without waiting for cloud playback-device checks. Saved files are kept if local playback fails."],
 
             ["Fresh releases", "Discover releases with confirmed dates within the last 30 days."],
 
@@ -2222,7 +2222,7 @@ function DownloadPage() {
 
             ["Follow the lyrics", "Shared lyric loading and lighter progress updates keep attention on the words and artwork."],
 
-            ["Connected listening", "Cloud playlist merging, phone-to-TV control and an optional TV playback screensaver."],
+            ["Connected listening", "Phone playback recovers locally when the device service is unavailable. Android TV remains a separate application."],
 
           ].map(([title, copy], index) => (
 
@@ -2436,7 +2436,7 @@ function Footer({ navigate }: { navigate: (page: Page, section?: string) => void
 
         <span>Developed by Osborne's Digital Solutions · <a href="mailto:osbornesecards@gmail.com">osbornesecards@gmail.com</a></span>
 
-        <span>Android APK v0.1.20 · Available now</span>
+        <span>Android APK v0.1.21 · Available now</span>
 
       </div>
 
@@ -2462,7 +2462,7 @@ function MobileAction() {
 
           <strong>Cine music for Android</strong>
 
-          <small>v0.1.20 · 14.79 MB</small>
+          <small>v0.1.21 · 14.72 MB</small>
 
         </p>
 

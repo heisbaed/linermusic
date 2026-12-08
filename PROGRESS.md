@@ -1,3 +1,25 @@
+# 8 December 2026 — Approved production Mobile 0.1.21 publication in progress
+
+Owner explicitly approved the tested Lab 24 repair for public rollout. Mobile-only production candidate uses version 0.1.21/code24 and the normal package identity; Android TV stays on 0.1.20. The checked-in offline routing/resolver harness passed 25 assertions again and the production interface/native builds passed using cached dependencies. Publication will use the candidate's measured APK size/hash, with signing identity checked against the previously released 0.1.20 APK. The owner has no phone available; actual device audio, production-vault playback and broad live source coverage remain unverified. Earlier bounded source check read 92,637 response-body bytes and verified one HTTP206/4KB MP4 sample; no additional music testing is planned for release. No claim of universal upstream source availability is made.
+
+GitHub asset publication, the mobile update feed and CineMusic download page are pending final publication checks. No CineVerse changes or deployments are authorized or included. Existing downloaded audio must be preserved by installing in place, without uninstalling or clearing app data.
+
+---
+
+# 8 December 2026 — Mobile playback repair candidate (private Lab 24)
+
+Owner reports widespread intermittent online playback failures and saved songs failing with selected-device/source errors. Phone is unavailable. Work used installed/cached dependencies; no package installation, cloud build, public release, feed change or deployment occurred. Owner later explicitly authorized a bounded live source check.
+
+Fixed in source: saved/native-marked downloads dispatch directly to local playback without token refresh, cloud presence or ownership claims; local controls/queue stay local; stale remote sessions cannot hold up phone playback; phone device-service failures fall back locally without deleting saved files; late cloud commands/adoption cannot replace a newer saved selection; account identity changes still stop isolated playback; explicit This device selection works offline. Missing or invalid saved entries remain on disk and no longer silently request replacement streams. Saved playback avoids native cover fetch, future stream warm-up and automatic radio/smart additions. Stream client attempts share the existing total deadline so one slow client leaves time for the independent fallback. Source restrictions and privacy checks remain enforced.
+
+Validation: Mobile TypeScript/Vite build and native Gradle --offline assembly passed. A desktop JVM harness compiled the actual CineConnect, StreamResolver, PlaybackRouting and supporting recording code against small Android/network adapters: 25 assertions passed, including expired auth plus mobile data during saved playback (zero cloud requests), local controls, stale devices, late cloud writes, cloud-token outage fallback, and an actual resolver transition from a synthetic timed-out primary client to valid sample bytes on the second client. This is desktop regression evidence, not actual Android audio playback.
+
+Authorized live check: public track eafzURCG1X0; IOS_PRODUCER 0.147.945 returned HTTP 200/status OK with direct audio, followed by HTTP 206/audio-mp4 and a valid 4096-byte container sample. Response bodies read totaled 92,637 bytes, excluding protocol overhead. No whole song downloaded. VISIONOS response hit the diagnostic's 49,152-byte cap and could not be parsed; this does not establish a VISIONOS outage. Live report is stored in the working folder playback-repair-2026-12-08/live-source-check.json.
+
+Limits: actual phone speaker/decoder behavior, private production vault contents, cellular IP changes and broad live song coverage remain unverified. The separate Lab package cannot read production encrypted downloads. Current public installations have not received this native repair. Do not claim the reported four-day incident is fully resolved on user devices or that the upstream source always works. Public publication still requires owner approval under AGENTS.md.
+
+---
+
 # 29 November 2026 — Expanded DJ and all-queue implementation in progress
 
 Approved scope: measured tempo/beat alignment, bar-aware timing, lyrics-guided vocal protection, bass handover, consistent loudness/headroom, compatible measured-key pairing, hold/build/wind-down energy direction, quieter and prepared commentary, measured deck feedback, saved mixing profiles, stable A/B alternation, playback interruption investigation, and pointer/remote queue reordering across every playback context. TV Dj Cine must remain in the top navigation, with its Home block removed. Owner additionally requested quieter music during speech and better selectable voices. TV debugging address is now 192.168.10.102:41117; USB phone is R58M34PT7SN.

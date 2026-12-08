@@ -1,0 +1,1 @@
+package android.content;public class Intent{public Intent setAction(String s){return this;}public Intent putExtra(String k,String v){return this;}public Intent putExtra(String k,boolean v){return this;}}

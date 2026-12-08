@@ -177,18 +177,23 @@ final class StreamResolver {
             return RecordingAlternatives.parse(new JSONObject(new String(request.read(connection,1_500_000,false),StandardCharsets.UTF_8)),song);
         }finally{connection.disconnect();}
     }
-    private static String resolve(String videoId,String quality,Request request)throws Exception{
+    private static String resolve(String videoId,String quality,Request budget)throws Exception{
         if (videoId == null || !videoId.matches("[a-zA-Z0-9_-]{11}")) throw new IOException("Unsupported track");
         final String resolvedQuality = normalizeQuality(quality);
-        request.check();
+        budget.check();
         String cached = cachedStream(videoId, resolvedQuality);
-        if (cached != null) { request.check(); return cached; }
-        String visitor = visitorData(request, false);
+        if (cached != null) { budget.check(); return cached; }
+        String visitor = visitorData(new Request(budget.cancelled, budget.connected, Math.min(budget.deadline, System.nanoTime() + 3_000_000_000L)), false);
         List<String> failures = new ArrayList<>();
         boolean refreshed = false;
         List<String[]> profiles=new ArrayList<>(Arrays.asList(PROFILES));
         String[] preferred=preferredProfile;if(preferred!=null){profiles.remove(preferred);profiles.add(0,preferred);}
-        for (String[] profile : profiles) {
+        for (int profileIndex = 0; profileIndex < profiles.size(); profileIndex++) {
+            budget.check();
+            String[] profile = profiles.get(profileIndex);
+            // A slow first client must leave time for the independent fallback.
+            Request request = new Request(budget.cancelled, budget.connected,
+                PlaybackRouting.profileDeadline(System.nanoTime(), budget.deadline, profiles.size() - profileIndex));
             for (int attempt = 0; attempt < 2; attempt++) {
                 request.check();
                 try {
@@ -238,7 +243,7 @@ final class StreamResolver {
                     }
                     throw new IOException(String.join(", ", rejected));
                 } catch (SourceFailure error) {
-                    request.check();
+                    budget.check();
                     failures.add(profile[0] + " " + profile[1] + ": " + error.getMessage());
                     if (error.terminal) throw new PlaybackFailure("unavailable",false,"This recording is unavailable from its source. Try another recording or a completed download.",String.join("; ",failures));
                     if (error.bot && !refreshed) {
@@ -248,8 +253,9 @@ final class StreamResolver {
                     }
                     break;
                 } catch (Exception error) {
-                    request.check();
+                    budget.check();
                     failures.add(profile[0] + " " + profile[1] + ": " + safe(error.getMessage()));
+                    if (System.nanoTime() >= request.deadline) break;
                     if (!refreshed && attempt == 0 && error.getMessage() != null
                         && (error.getMessage().contains("HTTP 403") || error.getMessage().contains("HTTP 410"))) {
                         refreshed = true;

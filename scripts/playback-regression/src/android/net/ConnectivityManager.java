@@ -1,0 +1,1 @@
+package android.net;public class ConnectivityManager{public static boolean connected=false;public Object getActiveNetwork(){return this;}public NetworkCapabilities getNetworkCapabilities(Object n){return connected?new NetworkCapabilities():null;}}

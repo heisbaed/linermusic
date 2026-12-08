@@ -417,6 +417,9 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
         if(resumePosition>5000)djSpoken.add(next.optString("djNarrationId"));
         lastTvPosition = resumePosition;
         next.remove("startPositionMs");
+        OfflineVault vault = new OfflineVault(this);
+        boolean savedAudio = vault.hasEntry(next.optString("id")) || next.optBoolean("offline") || next.optLong("downloadBytes") > 0;
+        if (savedAudio) next.put("offline", true);
         loadArtwork(next);
         loadStartedAt = SystemClock.elapsedRealtime(); sourceResolvedMs = 0; preparedMs = 0;
         cancelLoad();
@@ -449,11 +452,12 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
                     handler.post(() -> {
                         if (epoch != generation) { Arrays.fill(bytes, (byte)0); return; }
                         try { media.setDataSource(this, new MemoryAudio(bytes)); media.prepareAsync(); }
-                        catch (Exception error) { Arrays.fill(bytes, (byte)0); fail("Offline download could not be opened. Remove it and download it again."); }
+                        catch (Exception error) { Arrays.fill(bytes, (byte)0); fail("This saved song could not be opened locally. The download has been kept."); }
                     });
-                } catch (Exception error) { handler.post(() -> { if (epoch == generation) fail("Offline download could not be opened. Remove it and download it again."); }); }
+                } catch (Exception error) { handler.post(() -> { if (epoch == generation) fail("This saved song could not be opened locally. The download has been kept."); }); }
             });
         } else {
+            if (savedAudio) { fail("This saved song could not be opened locally. Your download has been kept; no mobile data was used to replace it."); return; }
             next.put("offline", false);
             loadTask = loader.submit(() -> {
                 try {
@@ -518,6 +522,7 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
         JSONObject candidate;
         try { candidate = nextTrack(1, true); } catch (Exception error) { candidate = null; }
         if (candidate == null) return;
+        if (track.optBoolean("offline") && !new OfflineVault(this).contains(candidate.optString("id"))) return;
         if(candidate.optBoolean("offline")&&candidate.optLong("downloadBytes")>Math.max(8L*1024*1024,Runtime.getRuntime().maxMemory()/8))return;
         preloadTried = true;
         preload(candidate);
@@ -584,6 +589,9 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
                     } catch (Exception error) { handler.post(() -> { if (epoch == preloadEpoch && preloadPlayer == media) dropPreload(media,error); }); }
                 });
             } else {
+                if (new OfflineVault(this).hasEntry(next.optString("id")) || next.optBoolean("offline") || next.optLong("downloadBytes") > 0) {
+                    dropPreload(media, new IOException("Saved audio is unavailable locally")); return;
+                }
                 next.put("offline", false);
                 preloadTask = loader.submit(() -> {
                     try {
@@ -745,6 +753,7 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
     }
     private void warmFollowing(JSONObject reserved) {
         cancelLookahead();
+        if (track != null && track.optBoolean("offline")) return;
         if ("one".equals(repeat)) return;
         final int epoch = lookaheadEpoch;
         final String quality = audioQuality;
@@ -1145,6 +1154,7 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
         String address = next.optString("cover");
         if (address.equals(artworkAddress)) return;
         artworkAddress = address; artwork = MediaArtwork.cached(address); metadataKey = "";
+        if (next.optBoolean("offline")) return;
         MediaArtwork.load(this, address, image -> {
             if (instance != this || !address.equals(artworkAddress)) return;
             artwork = image; metadataKey = ""; lastWidgetUpdate = 0; publish(); updateNotification();
@@ -1172,7 +1182,7 @@ public class PlaybackService extends android.service.media.MediaBrowserService {
     }
     private void recoverStream() {
         if (track != null && track.optBoolean("offline")) {
-            fail("This download could not be played. Remove it and download it again while connected.");
+            fail("This saved song could not be played locally. The download has been kept; no stream was requested.");
             return;
         }
         if (tvRetry != null) return;

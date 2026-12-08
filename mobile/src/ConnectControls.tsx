@@ -40,7 +40,7 @@ export function ConnectControls() {
       : 'Offline listening is available on this phone.'}</p>
     <div className="connect-devices" role="group" aria-label="Playback devices">
       {state.devices.map(device => <button type="button" className="connect-device" key={device.id}
-        aria-pressed={state.activeDeviceId === device.id} disabled={!state.online}
+        aria-pressed={state.activeDeviceId === device.id} disabled={!device.thisDevice && !state.online}
         onClick={() => { trackEvent('connect_select', { path: 'connect', label: device.kind + (device.thisDevice ? '-self' : '') }); window.CineAndroid?.selectPlaybackDevice?.(device.id); }}>
         <Icon name={device.kind === 'tv' ? 'tv' : 'phone'} size={24} />
         <span><strong>{device.name}</strong><small>{device.thisDevice ? 'This device' : device.kind === 'tv' ? 'TV' : 'Phone'}</small></span>

@@ -184,7 +184,7 @@ export function usePlayback({ downloads, prefs, onRecent, toast, owner = '', fav
     resolving.current = controller;
     const local = live.current.downloads.find(item => item.id === song.id);
     if (!isOnline() && !local) { live.current.toast(streamOnly ? 'Reconnect to Wi-Fi to play this song.' : 'This song needs a connection. Your completed downloads are available offline.'); return; }
-    const selected = local ? { ...song, ...local } : song;
+    const selected = local ? { ...song, ...local, offline: true } : song;
     const cleanTrack = { ...selected, title: displaySongTitle(selected.title, selected.artist) };
     const track=isTvEnvironment()?cleanTrack:mobileSongArtwork(cleanTrack);
     const items = uniqueSongs(songs.some(item => item.id === song.id) ? songs : [...songs, song]).map(song=>isTvEnvironment()?song:mobileSongArtwork(song));
@@ -207,6 +207,7 @@ export function usePlayback({ downloads, prefs, onRecent, toast, owner = '', fav
   }
 
   async function prepareRelated(seed:Song){
+    if (seed.offline || live.current.downloads.some(song => song.id === seed.id)) return;
     const current=live.current, smartActive=current.shuffle==='smart';
     if(current.player.remoteDeviceId||radioBusy.current||(!current.prefs.autoplay&&!smartActive)||!isOnline()||(current.repeat!=='off'&&!smartActive)||(radioAttempt.current.id===seed.id&&Date.now()-radioAttempt.current.at<30000))return;
     radioBusy.current=true;radioAttempt.current={id:seed.id,at:Date.now()};
@@ -236,6 +237,7 @@ export function usePlayback({ downloads, prefs, onRecent, toast, owner = '', fav
     finally{if(autoplayController.current===controller)radioBusy.current=false;}
   }
   async function addSmartSongs(seed:Song){
+    if (seed.offline || live.current.downloads.some(song => song.id === seed.id)) return;
     if(seed.djMood){await prepareRelated(seed);return;}
     const current=live.current;
     if(current.player.remoteDeviceId||current.shuffle!=='smart'||smartBusy.current||!isOnline()||(smartSeed.current===seed.id&&smartAdded.current.size))return;
